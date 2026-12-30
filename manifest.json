@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "halprez.extend-display",
+  "name": "Extend Display",
+  "version": "0.1.0",
+  "author": "halprez",
+  "license": "MIT",
+  "description": "Use the screens of another Omarchy computer as extra screens of your own, or lend yours.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Extend Display",
+    "description": "Connect to another computer's screens or lend yours, from the bar.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
