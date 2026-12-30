@@ -57,7 +57,7 @@ class SessionTest(Case):
             video=Video,
             is_paired=lambda address, port, env: self.paired,
             background=Done,
-            notify=lambda argv, env: self.notified.append(argv),
+            notify=lambda argv, env: self.notified.append(argv) or "7\n",
             card_speed=lambda: self.card_speed,
             which=lambda program: self.moonlight,
             language=lambda: self.language,
@@ -200,6 +200,28 @@ class SessionTest(Case):
         self.assertIsNotNone(self.processes[0].poll())
         self.assertIsNone(self.lender.status()["request"])
         self.assertEqual([c["name"] for c in self.known()], ["laptop"])
+
+    def test_the_notification_goes_once_nobody_waits_for_an_answer(self):
+        for end in ("accepted", "refused", "cancelled"):
+            with self.subTest(end=end):
+                self.setUp()
+                self.stranger()
+                self.hello()
+                self.say("pair", monitor=WIDE_ID, port=48089, pin="1234")
+                self.session.tick()
+                self.session.tick()
+                self.assertEqual(len(self.notified), 1)
+
+                if end == "cancelled":
+                    self.say("close")
+                else:
+                    request = self.lender.status()["request"]
+                    self.lender.answer(request["id"], end == "accepted")
+                    self.session.tick()
+
+                self.assertEqual(len(self.notified), 2)
+                self.assertEqual(self.notified[1][0], "gdbus")
+                self.assertEqual(self.notified[1][-1], "7")
 
     def test_an_accepted_computer_that_is_already_paired_asks_nobody(self):
         self.paired = True

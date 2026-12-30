@@ -108,7 +108,7 @@ class SessionUnit:
                 host, port, run=world.moonlight_list
             ),
             background=Done,
-            notify=lambda argv, env: world.notifications.append(argv),
+            notify=lambda argv, env: world.notifications.append(argv) or "7\n",
             card_speed=lambda: 1000,
             which=lambda program: f"/usr/bin/{program}",
             language=lambda: "en",

@@ -3,6 +3,7 @@
 Offsets from the base port, as in Sunshine v2026.914.233613.
 """
 
+import random
 from dataclasses import dataclass
 
 from . import Rejected
@@ -15,6 +16,7 @@ _HTTP = 0
 _WEB_UI = 1
 _RTSP = 21
 _VIDEO, _CONTROL, _AUDIO = 9, 10, 11
+_BASES = range(FIRST_BASE, 65536 - _RTSP, STEP)
 
 
 @dataclass(frozen=True)
@@ -41,15 +43,16 @@ class Ports:
         return frozenset([("tcp", p) for p in tcp] + [("udp", p) for p in self.udp_open])
 
 
+pick = random.sample
+
+
 def allocate(count, busy):
-    """Ports for `count` displays, skipping every base that needs a (protocol, port) in `busy`."""
-    allocated = []
-    base = FIRST_BASE
-    while len(allocated) < count:
-        if base + _RTSP > 65535:
-            raise Rejected("no_free_ports")
-        ports = Ports(base)
-        if busy.isdisjoint(ports.used):
-            allocated.append(ports)
-        base += STEP
-    return tuple(allocated)
+    """Ports for `count` displays, none of which needs a (protocol, port) in `busy`.
+
+    At random: Moonlight remembers which Sunshine it met on each port and never
+    accepts another one there, not even after this plugin has been reinstalled.
+    """
+    free = [ports for ports in map(Ports, _BASES) if busy.isdisjoint(ports.used)]
+    if len(free) < count:
+        raise Rejected("no_free_ports")
+    return tuple(pick(free, count))

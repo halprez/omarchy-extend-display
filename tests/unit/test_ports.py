@@ -1,7 +1,11 @@
+import random
 import unittest
+from unittest import mock
 
 from extend_display import Rejected
 from extend_display.ports import Ports, allocate
+
+from .. import random_pick
 
 
 class Allocation(unittest.TestCase):
@@ -20,6 +24,14 @@ class Allocation(unittest.TestCase):
         busy = {("udp", 48110), ("udp", 48090), ("tcp", 48099)}
 
         self.assertEqual(allocate(1, busy)[0].base, 48089)
+
+    def test_a_reinstalled_plugin_does_not_repeat_the_ports_moonlight_remembers(self):
+        random.seed(1)
+        with mock.patch("extend_display.ports.pick", random_pick):
+            bases = {allocate(1, set())[0].base for _ in range(20)}
+
+        self.assertGreater(len(bases), 10)
+        self.assertLessEqual(max(Ports(max(bases)).tcp_open), 65535)
 
     def test_no_free_base(self):
         with self.assertRaises(Rejected) as caught:

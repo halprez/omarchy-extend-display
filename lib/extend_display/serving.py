@@ -79,6 +79,7 @@ class Session:
         self._last_heard = lender.clock()
         self._next_beat = 0
         self._approved = False
+        self._notice = None  # id of the notification that asks for an answer
         self._pairings = []
         self._granted = {}  # monitor id -> (description, Settings)
         self._displays = {}  # monitor id -> _Display
@@ -142,6 +143,7 @@ class Session:
             p.process for p in self._pairings
         ]:
             _stop(process)
+        self._withdraw_notice()
         try:
             self._lender.cleanup(self._key)
         except Exception:
@@ -337,15 +339,32 @@ class Session:
     def _set_request(self, request):
         with self._lender.store.update(SESSIONS) as sessions:
             sessions[self._key]["request"] = request
+        if request is None:
+            self._withdraw_notice()
 
     def _announce_request(self):
         # Notification servers read markup in the body.
         body = text(self._language(), "pair_request", html.escape(self._name))
-        argv = ["notify-send", "--app-name=Extend Display", "--expire-time=60000", "--"]
+        argv = ["notify-send", "--app-name=Extend Display", "--expire-time=60000", "--print-id"]
         try:
-            self._notify([*argv, "Extend Display", body], env=self._lender.env)
-        except desktop.Failed:
+            shown = self._notify([*argv, "--", "Extend Display", body], env=self._lender.env)
+            self._notice = int(shown)
+        except (desktop.Failed, ValueError):
             log.warning("the pairing request could not be notified")
+
+    def _withdraw_notice(self):
+        """Once nobody is waiting for an answer; it would stay on top of the picture."""
+        if self._notice is None:
+            return
+        service = "org.freedesktop.Notifications"
+        argv = ["gdbus", "call", "--session", "--dest", service]
+        argv += ["--object-path", "/org/freedesktop/Notifications"]
+        argv += ["--method", f"{service}.CloseNotification", str(self._notice)]
+        self._notice = None
+        try:
+            self._notify(argv, env=self._lender.env)
+        except desktop.Failed:
+            log.warning("the pairing notification could not be closed")
 
     def _show(self, message):
         wanted = message["monitors"]

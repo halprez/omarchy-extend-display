@@ -80,7 +80,7 @@ class ConnectionTest(Case):
             video=Video,
             is_paired=lambda address, port, env: port in self.paired,
             background=Done,
-            notify=lambda argv, env: None,
+            notify=lambda argv, env: "7\n",
             card_speed=lambda: 1000,
             which=lambda program: f"/usr/bin/{program}",
         )

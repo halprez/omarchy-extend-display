@@ -21,10 +21,8 @@ def text(lang, key, *values):
 
 TEXTS = {
     "pair_request": (
-        "{0} wants to use your screens. Click the Extend Display icon in the bar "
-        "and answer within a minute.",
-        "{0} quiere usar tus pantallas. Pulsa el icono de Extend Display en la barra "
-        "y responde antes de un minuto.",
+        "{0} wants to use your screens. Answer from the Extend Display icon in the bar.",
+        "{0} quiere usar tus pantallas. Responde en el icono de Extend Display de la barra.",
     ),
     "yes": ("Yes", "Sí"),
     "no": ("No", "No"),
