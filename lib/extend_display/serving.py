@@ -439,9 +439,6 @@ class Session:
         if self._session is None or now < self._next_beat:
             return
         self._next_beat = now + HEARTBEAT
-        self._watch_monitors(now)
-        if self.done:
-            return
         for key, display in self._displays.items():
             if not display.shown:
                 continue
@@ -455,13 +452,19 @@ class Session:
                 self.finish("video_lost")
                 return
         self._renew(now)
+        if self.done:
+            return
         self._send("heartbeat", video=[k for k, d in self._displays.items() if d.arriving])
+        # Last: a Hyprland that hangs must not hold back the heartbeat or the reservation.
+        self._watch_monitors(now)
 
     def _watch_monitors(self, now):
-        for key, display in self._displays.items():
-            try:
-                present = self._lender.hyprland.monitor_described(display.description)
-                if present is None:
+        if not self._displays:
+            return
+        try:
+            described = [m.description for m in self._lender.hyprland.monitors()]
+            for key, display in self._displays.items():
+                if described.count(display.description) != 1:
                     if display.gone_since is None:
                         display.gone_since = now
                     elif terms.monitor_gone(display.gone_since, now):
@@ -471,8 +474,8 @@ class Session:
                     display.gone_since = None
                     if display.shown:  # Hyprland moved the window elsewhere meanwhile
                         self._place(display)
-            except desktop.Failed:
-                log.warning("hyprland did not answer while looking for a monitor")
+        except desktop.Failed:
+            log.warning("hyprland did not answer while looking for a monitor")
 
     def _renew(self, now):
         if not self._granted:

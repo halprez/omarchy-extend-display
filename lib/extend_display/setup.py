@@ -436,7 +436,7 @@ class Setup:
         """The chosen server and the route to it, once nothing is left to confirm."""
         if not host:
             return
-        self.borrower.choose_host(host)
+        connection.choose_host(self.borrower, host)
         if route:
             with self.store.update(SETUP) as record:
                 record.setdefault("routes", {})[host] = route

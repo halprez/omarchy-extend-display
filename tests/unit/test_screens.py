@@ -234,6 +234,40 @@ class ScreensTest(unittest.TestCase):
         self.assertEqual(self.desktop.positions(), {"eDP-1": (0, 0), "DP-7": (1920, 0)})
         self.assertEqual(self.store.load(DESKTOP), {})
 
+    def test_a_monitor_back_between_reconciling_and_creating_keeps_its_old_position(self):
+        self.plug("DP-7", 1920)
+        self.create()
+        gone = self.unplug("DP-7")
+        self.screens.cleanup(KEY)
+        self.screens.reconcile()
+
+        self.desktop.screens.append(gone)  # still where the first connection left it
+        self.create()
+        self.screens.cleanup(KEY)
+
+        self.assertEqual(self.desktop.positions(), {"eDP-1": (0, 0), "DP-7": (1920, 0)})
+        self.assertEqual(self.store.load(DESKTOP), {})
+
+    def test_reconciling_leaves_what_a_connection_that_just_started_owes(self):
+        self.plug("DP-7", 1920)
+        self.create()
+        self.unplug("DP-7")
+        self.screens.cleanup(KEY)
+        update = self.store.update
+
+        def created_meanwhile(name):
+            with update(name) as record:
+                record["key"] = KEY
+            return update(name)
+
+        self.store.update = created_meanwhile
+        self.desktop.log.clear()
+
+        self.screens.reconcile()
+
+        self.assertEqual(self.desktop.log, [])
+        self.assertEqual(self.store.load(DESKTOP)["key"], KEY)  # still there to undo
+
     def test_what_is_owed_survives_another_connection_without_that_monitor(self):
         self.plug("DP-7", 1920)
         self.create()

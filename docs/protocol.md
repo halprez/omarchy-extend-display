@@ -134,6 +134,10 @@ lender is chosen: a computer that only lends does not need it.
 `bin/extend-display-setup` runs Prepare in a terminal; `choose` always asks which computer to use, even
 if one is chosen; `remove` runs Remove.
 
+`use.error` stays until the next connection. It also goes when another computer is chosen (with
+`server` or in Prepare) and on `forget`; reading an offer with `server` or `refresh` drops
+`unreachable`, `bad_version` and `no_moonlight`.
+
 The logical size of a virtual display, for the scale drawing, is `resolution` with width and
 height swapped at 90 or 270 degrees, divided by `scale`.
 

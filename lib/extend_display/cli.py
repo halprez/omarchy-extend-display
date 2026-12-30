@@ -34,7 +34,6 @@ from .borrower import Borrower, busy_ports, effective, fps_options, hosts_in, sl
 from .lender import Lender
 from .screens import Screens, rect_of
 
-_STARTUP = 5  # seconds the supervisor has to take its lock
 _COMMANDS = "commands"
 
 
@@ -100,10 +99,7 @@ class Commands:
         with self._exclusive():
             if self._alive() and host != self.store.load(connection.CONNECTION)["host"]:
                 raise Rejected("invalid_value", field="destination")
-            changed = host != self.borrower.host
-            self.borrower.choose_host(host)
-            if changed:
-                self._clear_error()
+            connection.choose_host(self.borrower, host, self._clock)
             self._refresh(host)
 
     def refresh(self):
@@ -136,7 +132,7 @@ class Commands:
             host = self._host()
             if self._alive():
                 self._disconnect(wait=True)
-            self._clear_error()
+            connection.clear_error(self.store, self._clock)
             # Before unpairing: whatever fails next, the lender has to ask again.
             self.borrower.remember_forgotten(host)
             # Without a graphical session it waits for the next connect or disconnect.
@@ -174,11 +170,6 @@ class Commands:
         with self.store.update(_COMMANDS):
             yield
 
-    def _clear_error(self):
-        """Forget how the last connection ended; a live one keeps its record."""
-        if not self._alive():
-            self.store.save(connection.CONNECTION, {})
-
     def _host(self):
         if not self.borrower.host:
             raise Rejected("no_server")
@@ -186,13 +177,11 @@ class Commands:
 
     def _refresh(self, host):
         self.borrower.save_offer(host, self._read_offer(host))
+        if connection.stale_after_an_offer(self.store.load(connection.CONNECTION).get("error")):
+            connection.clear_error(self.store, self._clock)
 
     def _alive(self):
-        record = self.store.load(connection.CONNECTION)
-        if record.get("phase", "idle") == "idle":
-            return False
-        starting = 0 <= self._clock() - record.get("started", 0) < _STARTUP
-        return self.store.held(record["key"]) or starting
+        return connection.is_alive(self.store, self._clock)
 
     def _connect(self):
         if self._alive():
@@ -212,7 +201,7 @@ class Commands:
             raise
 
     def _await_supervisor(self, key):
-        deadline = self._clock() + _STARTUP
+        deadline = self._clock() + connection.STARTUP
         while not self.store.held(key):
             if self.store.load(connection.CONNECTION).get("phase") == "idle":
                 return  # it has already finished, and said why

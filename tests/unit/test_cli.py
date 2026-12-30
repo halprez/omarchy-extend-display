@@ -31,6 +31,7 @@ class CommandsTest(unittest.TestCase):
         self.desktop = Desktop()
         self.run_calls, self.sunshines, self.unpaired = [], [], []
         self.busy = set()
+        self.offer_reading = lambda host: offer(link_speed=100)
         self.environments = []
         self.while_waiting = lambda: None
         self.supervisor = None
@@ -59,7 +60,7 @@ class CommandsTest(unittest.TestCase):
             screens=Screens(self.store, connect=lambda: self.desktop, sleep=lambda _: None),
             lender=Lender(self.store, connect=lambda: ({}, Desk())),
             run=self.run_command,
-            read_offer=lambda host: offer(link_speed=100),
+            read_offer=lambda host: self.offer_reading(host),
             environ={"HOME": "/h", "DISPLAY": ":0", "WAYLAND_DISPLAY": "w"},
             ssh_config=config,
             which=lambda name: name,
@@ -281,10 +282,54 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual([p.poll() is None for p in self.sunshines], [False])
         self.assertIs(signal.getsignal(signal.SIGTERM), ignore)
 
-    def failed_connection(self):
+    def test_a_second_sigterm_does_not_cut_the_stopping_short(self):
+        self.paired()
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        signal.signal(signal.SIGTERM, lambda *_: None)
+        self.while_waiting = lambda: signal.raise_signal(signal.SIGTERM)
+        stopped = []
+
+        def stop(process):
+            signal.raise_signal(signal.SIGTERM)
+            stopped.append(process)
+
+        with mock.patch.object(cli.sunshine, "stop", stop), self.assertRaises(SystemExit):
+            self.commands.forget()
+
+        self.assertEqual(stopped, self.sunshines)
+
+    def failed_connection(self, code="show_timeout"):
         self.ready()
         record = {"key": "0" * 16, "host": "desk", "phase": "idle"}
-        self.store.save(CONNECTION, record | {"error": error_of("show_timeout")})
+        self.store.save(CONNECTION, record | {"error": error_of(code)})
+
+    def error_code(self):
+        error = self.commands.status()["use"]["error"]
+        return error and error["code"]
+
+    def test_reading_an_offer_drops_the_errors_it_makes_stale(self):
+        for code, left in (
+            ("unreachable", None),
+            ("bad_version", None),
+            ("no_moonlight", None),
+            ("show_timeout", "show_timeout"),
+            ("pair_rejected", "pair_rejected"),
+        ):
+            for command, arguments in (("refresh", ()), ("server", ("desk",))):
+                with self.subTest(code=code, command=command):
+                    self.failed_connection(code)
+
+                    getattr(self.commands, command)(*arguments)
+
+                    self.assertEqual(self.error_code(), left)
+
+    def test_an_offer_that_cannot_be_read_leaves_the_error(self):
+        self.failed_connection("unreachable")
+        self.offer_reading = mock.Mock(side_effect=Rejected("unreachable"))
+
+        self.assert_refused("unreachable", self.commands.refresh)
+
+        self.assertEqual(self.error_code(), "unreachable")
 
     def test_the_last_error_goes_when_another_computer_is_chosen(self):
         self.failed_connection()

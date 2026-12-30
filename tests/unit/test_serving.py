@@ -1,7 +1,9 @@
 import os
 from dataclasses import replace
+from unittest import mock
 
 from extend_display import Rejected, hypr, protocol
+from extend_display.desktop import Failed
 from extend_display.lender import SESSIONS
 from extend_display.serving import Session
 
@@ -463,6 +465,59 @@ class SessionTest(Case):
 
         self.assertFalse(self.session.done)
         self.assertEqual(self.desk.clients[0].monitor, 1)
+
+    def test_each_absence_of_a_monitor_is_timed_on_its_own(self):
+        self.connect()
+
+        for _ in range(2):
+            gone = self.desk.screens.pop(0)
+            self.wait(2)
+            self.wait(2)
+            self.desk.screens.insert(0, gone)
+            self.wait(2)
+            self.wait(2)
+
+        self.assertFalse(self.session.done)
+
+    def test_hyprland_failing_while_a_monitor_is_looked_for_ends_nothing(self):
+        self.connect()
+        answer = self.desk.monitors
+        self.desk.monitors = mock.Mock(side_effect=Failed("hyprctl timed out"))
+
+        with self.assertLogs("extend_display.serving", "WARNING"):
+            self.wait(2)
+        self.desk.monitors = answer
+        self.wait(2)
+
+        self.assertFalse(self.session.done)
+
+    def test_a_hyprland_that_hangs_holds_back_neither_heartbeat_nor_reservation(self):
+        self.hello()
+        monitors = (WIDE_ID, TALL_ID)
+        self.say("reserve", monitors=[{"monitor": m, "choices": {}} for m in monitors])
+        self.say("show", monitors=[{"monitor": m, "port": 48089} for m in monitors])
+        asked = []
+
+        def hang():
+            asked.append(self.kinds()[-1])
+            self.clock.now += 5
+            raise Failed("hyprctl timed out")
+
+        self.desk.monitors = hang
+
+        with self.assertLogs("extend_display.serving", "WARNING"):
+            self.session.tick()
+
+        self.assertEqual(asked, ["heartbeat"])  # once for all monitors, after the heartbeat
+
+    def test_nothing_follows_the_close_of_a_reservation_that_ran_out(self):
+        self.connect()
+        with self.store.update(SESSIONS) as sessions:
+            sessions[KEY]["reservations"] = []
+
+        self.wait(2)
+
+        self.assert_ended("close", "link_lost")
 
     def test_without_moonlight_nobody_is_asked(self):
         self.stranger()

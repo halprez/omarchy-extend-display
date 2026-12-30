@@ -19,6 +19,9 @@ from .screens import Display
 
 CONNECTION = "connection"
 HEARTBEAT = 2
+STARTUP = 5  # seconds the supervisor has to take its lock
+# Errors a later offer makes stale: it disproves the first two; Prepare fixes the last.
+_STALE_AFTER_AN_OFFER = frozenset({"unreachable", "bad_version", "no_moonlight"})
 _PIN_RETRY = 1
 _PORT_PATIENCE = 5  # seconds a UDP socket has to leave a screen's port
 
@@ -31,6 +34,34 @@ def error_of(code, **detail):
 
 def local_name():
     return terms.clean_text(socket.gethostname())
+
+
+def is_alive(store, clock=time.monotonic):
+    """Whether a connection is running, or has just been started."""
+    record = store.load(CONNECTION)
+    if record.get("phase", "idle") == "idle":
+        return False
+    starting = 0 <= clock() - record.get("started", 0) < STARTUP
+    return store.held(record["key"]) or starting
+
+
+def stale_after_an_offer(error):
+    """Whether this stored error no longer holds once an offer has been read."""
+    return bool(error) and error["code"] in _STALE_AFTER_AN_OFFER
+
+
+def clear_error(store, clock=time.monotonic):
+    """Forget how the last connection ended; a live one keeps its record."""
+    if not is_alive(store, clock):
+        store.save(CONNECTION, {})
+
+
+def choose_host(borrower, host, clock=time.monotonic):
+    """Borrow from `host` from now on; an error about another computer goes."""
+    changed = host != borrower.host
+    borrower.choose_host(host)
+    if changed:
+        clear_error(borrower.store, clock)
 
 
 def expected_settings(offered, choices):

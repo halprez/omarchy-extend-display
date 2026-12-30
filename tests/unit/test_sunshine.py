@@ -188,11 +188,48 @@ class Credentials(InstanceTest):
         self.instance.prepare()
         self.assertEqual(self.state(), state)
 
+        state["root"]["named_devices"] = []
+        (self.directory / "state.json").write_text(json.dumps(state))
         self.instance.mark_unconfirmed()
+        state["root"]["named_devices"] = [{"name": "intruder"}]
+        (self.directory / "state.json").write_text(json.dumps(state))
         self.instance.prepare()
 
         self.assertEqual(self.state()["root"]["named_devices"], [])
         self.assertEqual(self.state()["root"]["uniqueid"], state["root"]["uniqueid"])
+
+    def paired(self, *names):
+        state = self.state()
+        state["root"]["named_devices"] = [{"name": name} for name in names]
+        (self.directory / "state.json").write_text(json.dumps(state))
+
+    def after_a_failed_delivery(self, *names_afterwards):
+        self.instance.prepare()
+        self.paired("desk")
+        self.instance.mark_unconfirmed()
+        self.paired(*names_afterwards)
+        self.instance.prepare()
+        return [device["name"] for device in self.state()["root"]["named_devices"]]
+
+    def test_a_delivery_that_paired_nobody_keeps_the_earlier_pairing(self):
+        self.assertEqual(self.after_a_failed_delivery("desk"), ["desk"])
+
+    def test_a_list_that_changed_after_a_delivery_is_emptied(self):
+        for names in (("desk", "intruder"), ("intruder",)):
+            with self.subTest(names=names):
+                self.assertEqual(self.after_a_failed_delivery(*names), [])
+
+    def test_a_list_that_could_not_be_read_before_delivering_is_emptied(self):
+        self.instance.prepare()
+        self.paired("desk")
+        state = (self.directory / "state.json").read_text()
+        (self.directory / "state.json").write_text("{")
+        self.instance.mark_unconfirmed()
+        (self.directory / "state.json").write_text(state)
+
+        self.instance.prepare()
+
+        self.assertEqual(self.state()["root"]["named_devices"], [])
 
     def test_a_damaged_state_file_keeps_sunshine_from_starting(self):
         (self.directory / "state.json").write_text("{")

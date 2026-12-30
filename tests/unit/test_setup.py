@@ -7,7 +7,7 @@ from unittest import mock
 
 from extend_display import Rejected, ports, protocol, setup, setup_plan
 from extend_display.borrower import INSTANCES, Borrower
-from extend_display.connection import CONNECTION
+from extend_display.connection import CONNECTION, error_of
 from extend_display.lender import LENDING
 from extend_display.setup_plan import SETUP, Facts, plan_changes
 from extend_display.setup_texts import TEXTS, language
@@ -111,6 +111,7 @@ class World:
         self.offer_error = None
         self.holders = {}  # monitor -> computer using it
         self.touched = []  # what was done to connections
+        self.on_reconcile = lambda: None
 
     # The terminal
 
@@ -208,6 +209,7 @@ class Case(unittest.TestCase):
         class Desktop:
             def reconcile(self):
                 world.touched.append("reconcile")
+                world.on_reconcile()
 
         class Lending:
             def holders(self):
@@ -257,7 +259,8 @@ class PrepareTest(Case):
         self.assertTrue(all(rule[2] == LENDER and rule[-2:] == COMMENT for rule in self.world.ufw))
         self.assertEqual(Borrower(self.store).host, "desk")
         self.assertEqual(self.missing(), [])
-        self.assertFalse(any("systemctl" in argv for argv in self.changes()))
+        everything = self.world.ran + self.world.captured
+        self.assertFalse(any("systemctl" in argv for argv in everything))
 
     def test_not_confirming_changes_nothing(self):
         self.choose()
@@ -449,6 +452,35 @@ class ChooseTest(Case):
         self.assertEqual(Borrower(self.store).host, "desk")
         self.assertEqual(self.changes(), [])
 
+    def failed_connection(self, **record):
+        self.choose()
+        record = {"key": "0123456789abcdef", "host": "desk", "phase": "idle", **record}
+        self.store.save(CONNECTION, {**record, "error": error_of("unreachable")})
+
+    def test_the_error_about_the_earlier_computer_goes_with_it(self):
+        self.failed_connection()
+        self.world.typed = ["tower"]
+
+        self.assertEqual(self.setup_run().prepare(choose=True), 0)
+
+        self.assertEqual(self.store.load(CONNECTION), {})
+
+    def test_the_error_stays_with_the_computer_that_is_kept(self):
+        self.failed_connection()
+        self.world.typed = [""]
+
+        self.setup_run().prepare(choose=True)
+
+        self.assertEqual(self.store.load(CONNECTION)["error"], error_of("unreachable"))
+
+    def test_a_connection_that_died_does_not_keep_the_computer(self):
+        self.failed_connection(phase="active")
+        self.world.typed = ["tower"]
+
+        self.assertEqual(self.setup_run().prepare(choose=True), 0)
+
+        self.assertEqual(Borrower(self.store).host, "tower")
+
     def test_the_command_line(self):
         with mock.patch.object(setup, "Setup") as made:
             for argv in ([], ["choose"], ["remove"], ["remove", "--confirmed"]):
@@ -550,6 +582,20 @@ class RemoveTest(Case):
         self.assertEqual(self.setup_run().remove(), 0)
         self.assertTrue(self.stopped())
         self.assertEqual(self.world.touched, ["reconcile", "reclaim 0123456789abcdef"])
+
+    def test_what_was_installed_while_disconnecting_is_removed_too(self):
+        self.in_use()
+
+        def installed_meanwhile():
+            with self.store.update(SETUP) as record:
+                record["packages"] = ["sunshine", "moonlight-qt"]
+
+        self.world.on_reconcile = installed_meanwhile
+        self.world.here |= {"sunshine", "moonlight"}
+
+        self.setup_run().remove()
+
+        self.assertNotIn("moonlight", self.world.here)
 
     def test_the_other_computer_is_asked_once(self):
         self.prepared()

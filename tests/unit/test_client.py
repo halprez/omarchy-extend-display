@@ -42,6 +42,7 @@ class ConnectionTest(Case):
         self.paired = set()
         self.video = True
         self.pins = []
+        self.sunshine_ready = lambda: None
         self.sunshines, self.moonlights = [], []
         self.to_lender, self.to_borrower, self.sent = [], [], []
 
@@ -81,6 +82,7 @@ class ConnectionTest(Case):
             background=Done,
             notify=lambda argv, env: None,
             card_speed=lambda: 1000,
+            which=lambda program: f"/usr/bin/{program}",
         )
 
     def connection(self, *chosen, **changes):
@@ -109,7 +111,7 @@ class ConnectionTest(Case):
                 self.instance = instance
 
             def wait_ready(self):
-                pass
+                case.sunshine_ready()
 
             def submit_pin(self, pin, name):
                 waiting = any(
@@ -323,6 +325,36 @@ class ConnectionTest(Case):
             connection.tick()
 
         self.assert_ended(connection, "internal")
+
+    def test_a_sunshine_that_does_not_answer_is_not_taken_for_ready(self):
+        def silent():
+            raise Failed("Sunshine did not answer in time")
+
+        self.sunshine_ready = silent
+
+        with self.assertLogs("extend_display.connection", "ERROR"):
+            connection = self.connect(WIDE_ID)
+
+        self.assert_ended(connection, "internal")
+        self.assertNotIn("pair", self.kinds())
+
+    def test_a_reservation_without_a_requested_monitor_is_refused(self):
+        connection = self.connection()
+        connection.start()
+        parse = protocol.parse
+
+        def incomplete(line):
+            message = parse(line)
+            if message["type"] == "reserved":
+                del message["monitors"][1]
+            return message
+
+        with mock.patch.object(protocol, "parse", incomplete):
+            self.exchange(connection)
+            self.run_for(connection, 8)
+
+        self.assert_ended(connection, "bad_message")
+        self.assertNotIn("create", [entry[0] for entry in self.desktop.log])
 
     def test_a_display_that_cannot_be_made_is_cleaned_up(self):
         self.desktop.broken = {"create_output"}

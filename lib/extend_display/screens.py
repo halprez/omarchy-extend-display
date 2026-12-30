@@ -115,13 +115,17 @@ class Screens:
             raise desktop.Failed("an earlier layout has not been restored")
         own = self.own()
         main = next((m for m in own if m.focused), own[0])
+        later = earlier.get("later", {})
+        before = {  # one may have come back where an earlier connection left it
+            m.name: list(original_position(m.position, later.pop(m.name, None))) for m in own
+        }
         record = {
             "key": key,
             "main": main.name,
-            "before": {m.name: list(m.position) for m in own},
+            "before": before,
             "ours": {},
             "displays": [vars(d) for d in displays],
-            "later": earlier.get("later", {}),
+            "later": later,
         }
         self._store.save(DESKTOP, record)
         for display in displays:

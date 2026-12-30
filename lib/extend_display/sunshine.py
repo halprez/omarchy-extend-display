@@ -59,6 +59,11 @@ def with_credentials(data, password, salt):
     return {**data, **credentials}
 
 
+def _paired(data):
+    """The computers paired in these state file contents, in a comparable form."""
+    return json.dumps(data["root"].get("named_devices") or [], sort_keys=True)
+
+
 def stop(*processes):
     """End Sunshine processes started by us, all at once; ended ones are left alone."""
     running = [process for process in processes if process.poll() is None]
@@ -107,7 +112,8 @@ class Instance:
         """Write what a run needs, keeping the identity and password of earlier runs.
 
         Sunshine never starts without credentials, or with whoever a PIN that
-        was not confirmed may have paired.
+        was not confirmed may have paired: if the paired computers are not the
+        ones there were before delivering it, all of them go.
         """
         for directory in (self.directory, self.directory / "credentials"):
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -121,7 +127,11 @@ class Instance:
 
     def mark_unconfirmed(self):
         """A PIN is about to be delivered, to whoever is asking."""
-        _write_private(self._unconfirmed, "")
+        try:
+            paired = _paired(json.loads((self.directory / "state.json").read_bytes()))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            paired = ""  # matches no list, so everything will be forgotten
+        _write_private(self._unconfirmed, paired)
 
     def confirm(self):
         """The PIN paired the computer it was meant for, and no other."""
@@ -140,7 +150,8 @@ class Instance:
                 data = {"root": {"uniqueid": str(uuid.uuid4()).upper(), "named_devices": []}}
             else:
                 data = stored
-                if self._unconfirmed.exists():
+                marked = self._unconfirmed.exists()
+                if marked and self._unconfirmed.read_text() != _paired(data):
                     data = {**data, "root": {**data["root"], "named_devices": []}}
             data = with_credentials(data, self.password, secrets.token_hex(8))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):

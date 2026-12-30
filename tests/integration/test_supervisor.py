@@ -64,7 +64,9 @@ class Lender:
             "reserve": ("reserved", {"monitors": settings}),
             "show": ("shown", {"monitor": WIDE_ID}),
         }
+        self.channel = channel
         while message := channel.receive():
+            self.session = message["session"]
             self.heard.append(message["type"])
             if message["type"] == "close":
                 break
@@ -73,6 +75,9 @@ class Lender:
                 head = {"v": 1, "type": kind, "session": message["session"]}
                 channel.send({**head, **fields})
         self.hang_up()
+
+    def say(self, kind, **fields):
+        self.channel.send({"v": 1, "type": kind, "session": self.session, **fields})
 
     def hang_up(self):
         if not self.writer.closed:
@@ -99,6 +104,9 @@ class SupervisorTest(unittest.TestCase):
         self.hyprland = Hyprland()
         self.lender = None
         self.sunshines = []
+        self.skipped = 0  # seconds the connection's clock jumped
+        self.inbox = queue.SimpleQueue()
+        inboxes = types.SimpleNamespace(SimpleQueue=lambda: self.inbox, Empty=queue.Empty)
         connection = functools.partial(
             Connection,
             popen=self.sunshine,
@@ -106,6 +114,7 @@ class SupervisorTest(unittest.TestCase):
             background=Now,
             busy=set,
             check_version=lambda: None,
+            clock=lambda: time.monotonic() + self.skipped,
         )
         for target, name, value in (
             (client.state, "Store", lambda: self.store),
@@ -114,6 +123,7 @@ class SupervisorTest(unittest.TestCase):
             (client.subprocess, "Popen", self.ssh),
             (desktop, "session_environment", dict),
             (client.logging, "basicConfig", lambda stream, **_: stream.close()),
+            (client, "queue", inboxes),
         ):
             patch = mock.patch.object(target, name, value)
             patch.start()
@@ -198,6 +208,30 @@ class SupervisorTest(unittest.TestCase):
         self.supervise(reload)
 
         self.assert_given_back(None)
+
+    def test_what_arrived_during_a_stall_is_heard_before_judging_the_silence(self):
+        queued = threading.Event()
+
+        def stall(connection):
+            self.skipped += 11
+            self.lender.say("heartbeat", video=[WIDE_ID])
+            deadline = time.monotonic() + DEADLINE
+            while self.inbox.empty() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            queued.set()
+
+        patch = mock.patch.object(Connection, "_do_reapply_layout", stall)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+        def reload(wait_for):
+            self.hyprland.changes.put("configreloaded")
+            self.assertTrue(queued.wait(DEADLINE))
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        self.supervise(reload)
+
+        self.assert_given_back(None)  # not `link_lost`
 
     def test_cleanup_gives_back_what_a_dead_supervisor_left(self):
         self.screens(self.store).create(KEY, [Display("EXTD-1", (1920, 1080), 1, 60, "left")])

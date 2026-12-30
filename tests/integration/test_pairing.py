@@ -92,6 +92,28 @@ class PairingTest(Case):
         self.assertEqual(self.laptop.phase, "active", self.laptop.error)
         self.assertEqual(paired_clients(directory), ["desk"])
 
+    def test_a_stranger_who_paired_nothing_does_not_cost_the_earlier_pairing(self):
+        self.laptop.connect(WIDE_ID)
+        directory = self.laptop.sunshines[-1].directory
+        self.laptop.disconnect()
+        self.world.run(2)
+        self.laptop.delivered.clear()
+        self.world.person = None
+        self.world.lender.revoke(self.world.lender.status()["known"][0]["id"])
+        sunshine = self.start()
+        sunshine.pending.append(PairingRequest("intruder", "none"))
+
+        self.finish()
+
+        self.assertEqual(self.laptop.error, ("pair_rejected", WIDE_ID, None))
+        self.assertEqual([who for who, _ in self.laptop.delivered], ["intruder"])
+        self.world.person = True
+        self.world.run(2)
+        self.laptop.connect(WIDE_ID)
+        self.assertEqual(self.laptop.phase, "active", self.laptop.error)
+        self.assertEqual(paired_clients(directory), ["desk"])
+        self.assertEqual(len(self.laptop.delivered), 1)  # the lender was still paired
+
     def test_only_the_sunshine_that_streams_can_see_a_screen(self):
         self.laptop.connect(WIDE_ID)
 

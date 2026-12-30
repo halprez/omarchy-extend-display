@@ -11,6 +11,7 @@ import signal
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -83,6 +84,8 @@ class ServerSupervisorTest(unittest.TestCase):
         self.borrower = Borrower()
         self.addCleanup(self.borrower.close)
         self.paired = lambda: True
+        self.inbox = queue.SimpleQueue()
+        inboxes = types.SimpleNamespace(SimpleQueue=lambda: self.inbox, Empty=queue.Empty)
         session = functools.partial(
             serving.Session,
             popen=lambda argv, **options: Process(argv, 1000),
@@ -95,6 +98,8 @@ class ServerSupervisorTest(unittest.TestCase):
             (server, "Session", session),
             (server, "_claim_streams", lambda store: self.borrower.streams),
             (server.logging, "basicConfig", lambda **_: None),
+            (server, "queue", inboxes),
+            (server, "_TICK", 0.02),
             (serving, "HEARTBEAT", 0.05),
         ):
             patch = mock.patch.object(target, name, value)
@@ -118,11 +123,16 @@ class ServerSupervisorTest(unittest.TestCase):
                 failures.append(error)
                 self.borrower.writer.close()  # so that the session ends
 
-        actor = threading.Thread(target=play)
+        actor = threading.Thread(target=play, daemon=True)
+        started = time.monotonic()
         actor.start()
         server.main(["session", KEY])
+        lasted = time.monotonic() - started
+        self.borrower.streams[1].close()  # an actor still listening hears the end
         actor.join(DEADLINE)
+        self.assertFalse(actor.is_alive())
         self.assertEqual(failures, [])
+        self.assertLess(lasted, DEADLINE)  # not ended by ten seconds of silence
 
     def turn_the_monitor(self):
         monitors = [{"monitor": WIDE_ID, "choices": {"rotation": 90}}]
@@ -175,24 +185,24 @@ class ServerSupervisorTest(unittest.TestCase):
 
     def test_what_arrived_during_a_stall_is_heard_before_judging_the_silence(self):
         reapply = self.lender.reapply_rotations
+        queued = threading.Event()
 
         def stall(key):
             self.skipped += 11
             self.borrower.say("heartbeat", video=[])
-            time.sleep(0.1)  # until the reader has queued it
+            self.wait_for(lambda: not self.inbox.empty())
+            queued.set()
             reapply(key)
 
         self.lender.reapply_rotations = stall
 
         def act():
             self.desk.changes.put("configreloaded")
-            self.wait_for(lambda: self.skipped)
-            time.sleep(0.3)  # the loop goes on, or it has given up by now
+            self.assertTrue(queued.wait(DEADLINE))
             self.borrower.say("close")
 
         self.supervise(act)
 
-        self.borrower.streams[1].close()
         said = [message["type"] for message in iter(self.borrower.channel.receive, None)]
         self.assertNotIn("close", said)  # it would carry `link_lost`
 
@@ -203,7 +213,7 @@ class ServerSupervisorTest(unittest.TestCase):
 
         def pair():
             self.borrower.say("pair", monitor=WIDE_ID, port=48089, pin="1234")
-            for _ in range(4):
+            for _ in range(2):
                 self.borrower.hear("heartbeat")
             self.assertFalse(answer.is_set())
             started = time.monotonic()
