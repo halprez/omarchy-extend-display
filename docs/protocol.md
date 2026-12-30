@@ -101,6 +101,12 @@ Codes are stable; the panel translates them.
 | `link_lost` | 10 s without heartbeat |
 | `video_lost` | 10 s without video |
 | `reclaimed` | The lender took its monitor back |
+| `monitor_gone` | A monitor in use was unplugged from the lender |
+| `no_moonlight` | Moonlight is not installed on the lender; answered before asking anyone there |
+| `unreachable` | Local: SSH ended before the first offer (computer off, no access, plugin not installed there) |
+| `no_server` | Local: no lender chosen yet |
+| `no_monitors` | Local: no monitor chosen yet |
+| `request_expired` | Local: that pairing request is no longer waiting |
 
 ## `status --json`
 
@@ -114,6 +120,7 @@ One object with three sections, always present.
 | `phase` | `idle`, `diagnosing`, `pairing`, `reserving`, `showing`, `active`, `cleaning` |
 | `server` | `{host, name}` or `null` |
 | `error` | `null`, or `{code, field, monitor, holder}` of the last failure |
+| `input` | `true` (default) when the lender's keyboard and mouse control this computer |
 | `slow_link` | `true` when the wired card of either computer runs at 100 Mb/s or less |
 | `own[]` | `id`, `name`, `x`, `y`, `width`, `height` in logical pixels |
 | `monitors[]` | Offered monitors: `id`, `name`, `settings`, `allow_changes`, `modes`, `fps_options`, `selected`, `side` (`left`, `right`, `above`, `below`), `order` (0 is nearest to your own screen), `holder` |
@@ -121,7 +128,11 @@ One object with three sections, always present.
 `lend.monitors[]` (this computer lending): `id`, `name`, `lent`, `allow_changes`, `settings`
 (effective defaults), `modes`, `fps_options`, `used_by` (name or `null`).
 
-`setup.missing[]`: any of `sunshine`, `moonlight`, `plugin`, `ssh`, `firewall`.
+`setup.missing[]`: any of `sunshine`, `moonlight`, `plugin`, `ssh`, `firewall`. `sunshine` only once a
+lender is chosen: a computer that only lends does not need it.
+
+`bin/extend-display-setup` runs Prepare in a terminal; `choose` always asks which computer to use, even
+if one is chosen; `remove` runs Remove.
 
 The logical size of a virtual display, for the scale drawing, is `resolution` with width and
 height swapped at 90 or 270 degrees, divided by `scale`.
@@ -145,6 +156,7 @@ with 1 and print one error code to standard error. The panel then reads `status 
 | `server HOST` | Choose the lender and read its offer |
 | `refresh` | Read the offer of the chosen lender again |
 | `use MONITOR KEY VALUE` | Fails with `locked` for a setting the lender fixed. Keys: `selected` (`yes`, `no`), `side`, `order`, `resolution` (`1920x1080`), `rotation`, `scale`, `fps`; the value `default` drops a choice |
+| `input yes`, `input no` | Let the lender's keyboard and mouse control this computer, or only show the picture. Applies from the next connection |
 | `connect`, `disconnect`, `toggle` | Start or end the connection; they return at once, progress is in `status` |
 | `lend MONITOR KEY VALUE` | `lent`, `allow_changes` (`yes`, `no`), or a default: `resolution`, `rotation`, `scale`, `fps` |
 | `answer ID yes`, `answer ID no` | Reply to `lend.request` |

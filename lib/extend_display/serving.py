@@ -5,31 +5,16 @@ import logging
 import secrets
 import socket
 import subprocess
-import threading
 
 from . import Rejected, desktop, geometry, moonlight, protocol, reservation, settings, terms
 from . import session as phases
+from .background import Task
 from .lender import SESSIONS
 
 HEARTBEAT = 2
 _PAIR_RECHECK = 1
 
 log = logging.getLogger(__name__)
-
-
-class _Background:
-    """A call too slow for the loop that sends heartbeats (`moonlight list`: 20 s)."""
-
-    def __init__(self, call):
-        self.done = False
-        self.result = None
-        threading.Thread(target=self._run, args=(call,), daemon=True).start()
-
-    def _run(self, call):
-        try:
-            self.result = call()
-        finally:
-            self.done = True
 
 
 class _Display:
@@ -65,7 +50,7 @@ class Session:
         popen=subprocess.Popen,
         video=moonlight.Video,
         is_paired=moonlight.is_paired,
-        background=_Background,
+        background=Task,
         notify=desktop.run,
         card_speed=terms.card_speed,
     ):

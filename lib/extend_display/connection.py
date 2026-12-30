@@ -9,11 +9,11 @@ import logging
 import secrets
 import socket
 import subprocess
-import threading
 import time
 
 from . import Rejected, desktop, geometry, protocol, state, sunshine, terms
 from . import session as phases
+from .background import Task
 from .borrower import busy_ports
 from .screens import Display
 
@@ -30,24 +30,6 @@ def error_of(code, **detail):
 
 def local_name():
     return terms.clean_text(socket.gethostname())
-
-
-class _Task:
-    """A call too slow for the loop."""
-
-    def __init__(self, call):
-        self.done = False
-        self.result = None
-        self.error = None
-        threading.Thread(target=self._run, args=(call,), daemon=True).start()
-
-    def _run(self, call):
-        try:
-            self.result = call()
-        except Exception as error:
-            self.error = error
-        finally:
-            self.done = True
 
 
 class _Stream:
@@ -81,7 +63,7 @@ class Connection:
         clock=time.monotonic,
         popen=subprocess.Popen,
         api=sunshine.Api,
-        background=_Task,
+        background=Task,
         busy=busy_ports,
         check_version=sunshine.check_version,
     ):

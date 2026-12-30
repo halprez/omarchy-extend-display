@@ -34,6 +34,12 @@ ERROR_CODES = (
     "link_lost",
     "video_lost",
     "reclaimed",
+    "monitor_gone",
+    "no_moonlight",
+    "unreachable",
+    "no_server",
+    "no_monitors",
+    "request_expired",
 )
 
 
