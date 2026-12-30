@@ -74,14 +74,13 @@ def firewall_change(host, offered, instances, address, recorded, existing):
 def missing(*, lending, store=None, which=shutil.which, ufw_conf=UFW_CONF):
     """What `status` reports as missing: local checks and what Prepare recorded.
 
-    A computer borrows if it has chosen a server, or has chosen nothing yet.
+    As in Prepare, a computer borrows only once it has chosen a server.
     """
     store = store or Store()
     borrower = Borrower(store)
     host = borrower.host
-    borrows = bool(host) or not lending
     found = []
-    if borrows and not which("sunshine"):
+    if host and not which("sunshine"):
         found.append("sunshine")
     record = store.load(SETUP)
     known = record.get("peers", {}).get(host, {}) if host else {}
@@ -90,7 +89,7 @@ def missing(*, lending, store=None, which=shutil.which, ufw_conf=UFW_CONF):
     offer = borrower.offer(host) if host else {}
     if host and "name" not in offer and not known.get("ssh_failed"):
         found.append("plugin")
-    if borrows and (not which("ssh") or ("name" not in offer and known.get("ssh_failed"))):
+    if host and (not which("ssh") or ("name" not in offer and known.get("ssh_failed"))):
         found.append("ssh")
     if host and offer["monitors"] and ufw_enabled(ufw_conf):
         if _firewall_gap(store, record, host, offer):

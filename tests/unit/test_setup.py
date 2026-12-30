@@ -1,7 +1,9 @@
+import os
 import shlex
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from extend_display import Rejected, ports, protocol, setup, setup_plan
 from extend_display.borrower import INSTANCES, Borrower
@@ -107,6 +109,8 @@ class World:
         self.fail = set()  # programs or remote commands that do not work
         self.monitors = offer()["monitors"]
         self.offer_error = None
+        self.holders = {}  # monitor -> computer using it
+        self.touched = []  # what was done to connections
 
     # The terminal
 
@@ -199,15 +203,20 @@ class Case(unittest.TestCase):
         (self.directory / "ssh_config").write_text("Host desk\n")
 
     def setup_run(self, *, lang="en"):
-        class NoDesktop:
-            def reconcile(self):
-                pass
-
-        class NobodyUsing:
-            def holders(self):
-                return {}
-
         world = self.world
+
+        class Desktop:
+            def reconcile(self):
+                world.touched.append("reconcile")
+
+        class Lending:
+            def holders(self):
+                return dict(world.holders)
+
+            def reclaim(self, monitor):
+                world.touched.append(f"reclaim {monitor}")
+                del world.holders[monitor]
+
         return setup.Setup(
             self.store,
             terminal=world,
@@ -216,8 +225,8 @@ class Case(unittest.TestCase):
             read_offer=world.read_offer,
             ufw_conf=self.ufw_conf,
             ssh_config=self.directory / "ssh_config",
-            screens=NoDesktop(),
-            lender=NobodyUsing(),
+            screens=Desktop(),
+            lender=Lending(),
             sleep=lambda _: None,
         )
 
@@ -395,11 +404,65 @@ class PrepareTest(Case):
         self.assertEqual(self.changes(), [["omarchy-pkg-add", "moonlight-qt"]])
         self.assertEqual(self.world.captured, [])
 
+    def test_after_answering_that_it_only_lends_nothing_is_missing(self):
+        self.world.here = {"ssh"}
+        self.assertEqual(self.setup_run().prepare(), 0)
+        self.assertIn(TEXTS["nothing"][0], self.world.said)
+        self.assertEqual(self.missing(), [])
+
+
+class ChooseTest(Case):
+    def test_another_computer_can_be_typed_although_one_is_chosen(self):
+        self.choose()
+        (self.directory / "ssh_config").unlink()
+        self.world.typed = ["tower"]
+        self.assertEqual(self.setup_run().prepare(choose=True), 0)
+        self.assertEqual(Borrower(self.store).host, "tower")
+
+    def test_it_asks_on_a_computer_that_lends(self):
+        with self.store.update(LENDING) as lending:
+            lending["Panel"] = {"lent": True}
+        self.world.typed = ["desk"]
+        self.assertEqual(self.setup_run().prepare(choose=True), 0)
+        self.assertEqual(Borrower(self.store).host, "desk")
+
+    def test_enter_keeps_the_chosen_computer(self):
+        self.choose()
+        self.world.typed = [""]
+        self.assertEqual(self.setup_run().prepare(choose=True), 0)
+        self.assertEqual(Borrower(self.store).host, "desk")
+        self.assertIn(TEXTS["ask_other_host"][0].format("desk"), self.world.said)
+
+    def test_a_destination_ssh_would_take_for_an_option_is_refused(self):
+        self.world.typed = ["-oProxyCommand=x", "desk"]
+        self.assertEqual(self.setup_run().prepare(choose=True), 0)
+        self.assertIn(TEXTS["bad_host"][0], self.world.said)
+        self.assertEqual(Borrower(self.store).host, "desk")
+
+    def test_the_computer_is_not_changed_while_connected(self):
+        self.choose()
+        self.store.save(CONNECTION, {"key": "0123456789abcdef", "phase": "active"})
+        alive = self.store.hold("0123456789abcdef")
+        self.addCleanup(os.close, alive)
+        self.world.typed = ["tower"]
+        self.assertEqual(self.setup_run().prepare(choose=True), 1)
+        self.assertEqual(Borrower(self.store).host, "desk")
+        self.assertEqual(self.changes(), [])
+
+    def test_the_command_line(self):
+        with mock.patch.object(setup, "Setup") as made:
+            for argv in ([], ["choose"], ["remove"], ["remove", "--confirmed"]):
+                setup.main(argv)
+        self.assertEqual(made.return_value.mock_calls, [
+            mock.call.prepare(choose=False), mock.call.prepare(choose=True),
+            mock.call.remove(confirmed=False), mock.call.remove(confirmed=True),
+        ])
+
 
 class MissingTest(Case):
     def test_depends_on_what_the_computer_does(self):
         self.world.here = set()
-        self.assertEqual(self.missing(), ["sunshine", "ssh"])
+        self.assertEqual(self.missing(), [])
         self.assertEqual(self.missing(lending=True), ["moonlight"])
         self.choose()
         self.assertEqual(
@@ -460,14 +523,61 @@ class RemoveTest(Case):
         self.assertEqual(self.setup_run().remove(), 1)
         self.assertEqual(len(self.record()["rules"]), 12)
 
-    def test_an_active_connection_is_stopped_first(self):
-        self.store.save(CONNECTION, {"key": "0123456789abcdef", "phase": "active"})
+    def in_use(self):
+        self.prepared()
+        self.store.save(
+            CONNECTION, {"key": "0123456789abcdef", "host": "desk", "phase": "active"}
+        )
+        self.world.holders = {"0123456789abcdef": "laptop"}
+        del self.world.captured[:], self.world.said[:]
+
+    def stopped(self):
+        stop = ["systemctl", "--user", "stop", "extend-display-use-0123456789abcdef.service"]
+        return stop in self.world.captured
+
+    def test_saying_no_leaves_every_connection_alone(self):
+        self.in_use()
         self.world.answers = [False]
         self.setup_run().remove()
+        self.assertFalse(self.stopped())
+        self.assertEqual(self.world.touched, [])
+        said = "\n".join(self.world.said)
+        self.assertIn(TEXTS["remove_cuts_own"][0].format("desk"), said)
+        self.assertIn(TEXTS["remove_cuts_holder"][0].format("laptop"), said)
+
+    def test_saying_yes_cuts_what_is_in_use(self):
+        self.in_use()
+        self.assertEqual(self.setup_run().remove(), 0)
+        self.assertTrue(self.stopped())
+        self.assertEqual(self.world.touched, ["reconcile", "reclaim 0123456789abcdef"])
+
+    def test_the_other_computer_is_asked_once(self):
+        self.prepared()
+        self.setup_run().remove()
         self.assertIn(
-            ["systemctl", "--user", "stop", "extend-display-use-0123456789abcdef.service"],
-            self.world.captured,
+            "extend-display-setup remove --confirmed",
+            " ".join(argv[-1] for argv in self.changes()),
         )
+        asked = [q for q in self.world.asked if "plugin" in q]
+        self.assertEqual(len(asked), 1)
+
+    def test_an_already_confirmed_removal_does_not_ask_again(self):
+        self.world.here.add("sunshine")
+        self.world.there |= {"plugin", "moonlight"}
+        self.prepared()
+        self.assertEqual(self.setup_run().remove(confirmed=True), 0)
+        self.assertEqual(self.world.asked, [])
+        self.assertFalse(self.store.directory.exists())
+
+    def test_the_plugin_stays_there_if_its_cleanup_does_not_finish(self):
+        self.prepared()
+        self.world.fail = {"clean"}
+        del self.world.said[:]
+        self.setup_run().remove()
+        self.assertIn("plugin", self.world.there)
+        said = "\n".join(self.world.said)
+        self.assertIn(TEXTS["peer_unclean"][0].format("desk", setup.CLEAN_THERE), said)
+        self.assertIn(TEXTS["peer_remains"][0].format("desk", setup.PLUGIN_ID), said)
 
     def test_nothing_to_remove(self):
         self.assertEqual(self.setup_run().remove(), 0)

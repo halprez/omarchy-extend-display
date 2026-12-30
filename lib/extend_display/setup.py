@@ -44,11 +44,12 @@ _PROBE = (
     f"test -x {_PLUGIN_DIR}/bin/extend-display && echo extd:plugin; "
     "echo extd:done'"
 )
+CLEAN_THERE = f"~/{_PLUGIN_DIR}/bin/extend-display-setup remove"
 _REMOTE = {
     "peer_moonlight": "bash -lc 'omarchy-pkg-add moonlight-qt'",
     "peer_plugin": f"bash -lc 'omarchy plugin add {REPOSITORY} --enable --yes'",
     "peer_update": f"bash -lc 'omarchy plugin update {PLUGIN_ID} --yes'",
-    "clean": f"bash -lc '{_PLUGIN_DIR}/bin/extend-display-setup remove'",
+    "clean": f"bash -lc '{_PLUGIN_DIR}/bin/extend-display-setup remove --confirmed'",
     "remove_plugin": f"bash -lc 'omarchy plugin remove {PLUGIN_ID} --yes'",
     "drop_moonlight": "bash -lc 'omarchy-pkg-drop moonlight-qt'",
 }
@@ -139,21 +140,21 @@ class Setup:
 
     # Prepare
 
-    def prepare(self):
+    def prepare(self, *, choose=False):
+        """With `choose`, ask which computer to use even if one is already chosen."""
         try:
-            return self._prepare()
+            return self._prepare(choose)
         except _Stop:
             return 1
 
-    def _prepare(self):
+    def _prepare(self, choose):
         lends = any(
             isinstance(entry, dict) and entry.get("lent") is True
             for entry in self.store.load(LENDING).values()
         )
         host = self.borrower.host
-        if not host and not lends:
-            host = self._ask_host()
-        borrows = bool(host) or not lends
+        if choose or not (host or lends):
+            host = self._pick_host(host)
         self._say("checking")
         offer, route, found = None, None, {}
         if host:
@@ -163,7 +164,7 @@ class Setup:
             route = self._route(host)
             found["firewall"] = self._firewall_need(host, offer, route, found["peer_plugin"])
         facts = Facts(
-            borrows=borrows and bool(host),
+            borrows=bool(host),
             lends=lends,
             sunshine=bool(self._which("sunshine")),
             moonlight=bool(self._which("moonlight")),
@@ -186,7 +187,17 @@ class Setup:
             self._firewall(host, route)
         return self._finish(host, lends)
 
-    def _ask_host(self):
+    def _pick_host(self, current):
+        """The computer to use from now on; a live connection keeps the current one."""
+        host = self._ask_host(current) or current
+        record = self.store.load(connection.CONNECTION)
+        if current and host != current and record.get("phase", "idle") != "idle":
+            if self.store.held(record["key"]):
+                self._say("disconnect_first", current)
+                raise _Stop
+        return host
+
+    def _ask_host(self, current):
         try:
             hosts = hosts_in(self._ssh_config.read_text(errors="replace"))
         except OSError:
@@ -194,7 +205,8 @@ class Setup:
         for number, name in enumerate(hosts, 1):
             self.terminal.say(f"  {number}) {name}")
         while True:
-            answer = self.terminal.ask(self._t("ask_host"))
+            question = "ask_other_host" if current else "ask_host"
+            answer = self.terminal.ask(self._t(question, current))
             if answer.isdecimal() and 0 < int(answer) <= len(hosts):
                 return hosts[int(answer) - 1]
             if not answer:
@@ -451,17 +463,17 @@ class Setup:
 
     # Remove
 
-    def remove(self):
+    def remove(self, *, confirmed=False):
+        """`confirmed`: the person already said yes on the other computer."""
         try:
-            return self._remove()
+            return self._remove(confirmed)
         except _Stop:
             return 1
 
-    def _remove(self):
+    def _remove(self, confirmed):
         if not self.store.directory.exists():
             self._say("remove_nothing")
             return 0
-        self._disconnect()
         record = self.store.load(SETUP)
         rules = recorded_rules(record, "rules") if self._which("ufw") else set()
         self.terminal.say()
@@ -469,10 +481,13 @@ class Setup:
         if rules:
             self.terminal.say("  - " + self._t("remove_rules", len(rules)))
         self.terminal.say("  - " + self._t("remove_state", self.store.directory))
+        self._say_cuts()
         self._say("remove_kept")
-        if not self._confirm("remove_confirm"):
+        if not confirmed and not self._confirm("remove_confirm"):
             self._say("cancelled")
             return 0
+        self._disconnect()
+        record = self.store.load(SETUP)  # it may have changed while we waited
         if rules:
             self._say("password")
             self._set_rules(set())
@@ -483,6 +498,14 @@ class Setup:
         shutil.rmtree(self.store.directory)
         self._say("removed")
         return 0
+
+    def _say_cuts(self):
+        """The connections that removing will end."""
+        current = self.store.load(connection.CONNECTION)
+        if current.get("phase", "idle") != "idle":
+            self._say("remove_cuts_own", current["host"])
+        for holder in sorted(set(self._lender.holders().values())):
+            self._say("remove_cuts_holder", terms.clean_text(holder))
 
     def _disconnect(self):
         """End our connection, and take back what another computer is using."""
@@ -506,6 +529,7 @@ class Setup:
         if code != 0 or "extd:done" not in out.split():
             self._say("peer_manual", host)
             if "plugin" in installed:
+                self.terminal.say(f"  {CLEAN_THERE}")
                 self.terminal.say(f"  omarchy plugin remove {PLUGIN_ID}")
             if "moonlight-qt" in installed:
                 self.terminal.say("  omarchy pkg drop moonlight-qt")
@@ -513,8 +537,11 @@ class Setup:
         left = []
         if "plugin" in installed and "extd:plugin" in out.split():
             if self._confirm("ask_peer_plugin", host):
-                self._remote(host, "clean")
-                if self._remote(host, "remove_plugin") != 0:
+                # Without its cleanup, the plugin is the only way to finish it there.
+                if self._remote(host, "clean") != 0:
+                    self._say("peer_unclean", host, CLEAN_THERE)
+                    left.append(PLUGIN_ID)
+                elif self._remote(host, "remove_plugin") != 0:
                     left.append(PLUGIN_ID)
             else:
                 left.append(PLUGIN_ID)
@@ -543,11 +570,13 @@ def _with(items, item, present):
 
 
 def main(argv):
-    if argv not in ([], ["remove"]):
-        print("usage: extend-display-setup [remove]")
+    if argv not in ([], ["choose"], ["remove"], ["remove", "--confirmed"]):
+        print("usage: extend-display-setup [choose | remove]")
         return 2
     try:
         setup = Setup()
-        return setup.remove() if argv else setup.prepare()
+        if argv[:1] == ["remove"]:
+            return setup.remove(confirmed="--confirmed" in argv)
+        return setup.prepare(choose=argv == ["choose"])
     except KeyboardInterrupt:
         return 130
