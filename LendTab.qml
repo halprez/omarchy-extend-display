@@ -10,6 +10,7 @@ Column {
   property string openId: ""
 
   readonly property var monitors: view.status.lend.monitors
+  readonly property var known: view.status.lend.known
   readonly property string shownId: {
     if (openId === "-") return ""
     if (monitors.some(function(m) { return m.id === openId })) return openId
@@ -97,6 +98,52 @@ Column {
         monitor: entry.modelData
         keyPrefix: "lend:" + entry.modelData.id
         onChosen: function(key, v) { entry.choose(key, v) }
+      }
+    }
+  }
+
+  // ── Computers accepted before ────────────────────────────────────────────
+  Column {
+    width: parent.width
+    spacing: Style.space(6)
+    visible: root.known.length > 0
+
+    Label { view: root.view; width: parent.width; text: view.t("lend.known"); font.bold: true }
+    Label {
+      view: root.view
+      width: parent.width
+      text: view.t("lend.forgetDetail")
+      font.pixelSize: Style.font.bodySmall
+      dim: true
+    }
+
+    Repeater {
+      model: root.known.length
+
+      // Forgetting takes a second press; leaving the row withdraws the first.
+      ActionRow {
+        required property int index
+        readonly property var computer: root.known[index] || { id: "", name: "" }
+        property string armedId: ""
+        property double armedAt: 0
+        readonly property bool armed: armedId === computer.id
+
+        view: root.view
+        navKey: "known:" + computer.id
+        width: root.width
+        primary: armed
+        text: view.t(armed ? "lend.forgetConfirm" : "more.forget").arg(computer.name)
+        onHasCursorChanged: if (!hasCursor) armedId = ""
+        onActivated: {
+          if (!armed) {
+            armedId = computer.id
+            armedAt = Date.now()
+          } else if (Date.now() - armedAt > Application.styleHints.mouseDoubleClickInterval) {
+            // Sooner than that it is a double click, not a confirmation.
+            armedId = ""
+            root.view.backend.run(["revoke", computer.id])
+          }
+        }
       }
     }
   }

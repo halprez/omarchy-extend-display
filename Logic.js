@@ -90,7 +90,8 @@ function normalize(raw) {
     },
     lend: {
       monitors: list(lend.monitors).map(monitor),
-      request: request ? { id: text(request.id), name: text(request.name) } : null
+      request: request ? { id: text(request.id), name: text(request.name) } : null,
+      known: list(lend.known, 64).map(function(k) { return { id: text(k.id), name: text(k.name) } })
     },
     setup: {
       missing: list(setup.missing).filter(function(m) { return MISSING.indexOf(m) >= 0 })
