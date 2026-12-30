@@ -145,6 +145,15 @@ class Borrower:
         with self.store.update(USE) as use:
             use["host"] = peer.valid_destination(host)
 
+    def has_forgotten(self, host):
+        """Whether `forget` was asked about `host` and no pairing has happened since."""
+        return host in self.store.load(USE).get("forgotten", [])
+
+    def remember_forgotten(self, host, forgotten=True):
+        with self.store.update(USE) as use:
+            others = [other for other in use.get("forgotten", []) if other != host]
+            use["forgotten"] = [*others, host] if forgotten else others
+
     def save_offer(self, host, message):
         kept = {key: message[key] for key in ("name", "monitors", "link_speed") if key in message}
         with self.store.update(USE) as use:

@@ -19,8 +19,11 @@ from .lender import LENDING, Lender
 from .serving import Session
 
 _TICK = 0.2
+_RELOAD = object()  # in the inbox, among what the borrower sends
 _UNIT = "extend-display-lend-{}.service"
 _KEY = re.compile(r"[0-9a-f]{16}")
+
+log = logging.getLogger(__name__)
 
 
 def lend_status():
@@ -101,16 +104,33 @@ def _read(channel, inbox):
             return
 
 
+def _watch_reloads(lender, inbox):
+    try:
+        for name, _ in lender.hyprland.events():
+            if name == "configreloaded":
+                inbox.put(_RELOAD)
+    except (Rejected, desktop.Failed):
+        log.warning("Hyprland events are not available")
+
+
+def _deliver(session, item):
+    if item is _RELOAD:
+        session.reload()
+    else:
+        session.receive(item)
+
+
 def _run_session(key):
     lender = Lender()
     channel = peer.Channel(*_claim_streams(lender.store))
     lender.store.hold(key)
     session = Session(key, peer.client_address(os.environ), lender, channel.send)
     inbox = queue.Queue()
-    threading.Thread(target=_read, args=(channel, inbox), daemon=True).start()
+    for target, source in ((_read, channel), (_watch_reloads, lender)):
+        threading.Thread(target=target, args=(source, inbox), daemon=True).start()
     while not session.done:
         try:
-            session.receive(inbox.get(timeout=_TICK))
+            _deliver(session, inbox.get(timeout=_TICK))
         except queue.Empty:
             pass
         session.tick()

@@ -1,6 +1,8 @@
+import queue
 import unittest
+from unittest import mock
 
-from extend_display import server
+from extend_display import Rejected, server
 from extend_display.desktop import Failed
 
 from .lender_case import KEY
@@ -35,6 +37,25 @@ class SupervisionTest(unittest.TestCase):
         with self.assertRaises(Failed):
             server.serve({}, execute=lambda *call: executed.append(call))
         self.assertEqual(len(executed), 1)
+
+class ReloadTest(unittest.TestCase):
+    def test_only_reloads_reach_the_session_as_reloads(self):
+        lender, session, inbox = mock.Mock(), mock.Mock(), queue.Queue()
+        lender.hyprland.events.return_value = [("workspace", "3"), ("configreloaded", "")]
+
+        server._watch_reloads(lender, inbox)
+        inbox.put(None)
+        while not inbox.empty():
+            server._deliver(session, inbox.get())
+
+        self.assertEqual(session.mock_calls, [mock.call.reload(), mock.call.receive(None)])
+
+    def test_without_events_the_session_goes_on(self):
+        for error in (Failed("no socket"), Rejected("no_graphical_session")):
+            lender = mock.Mock()
+            lender.hyprland.events.side_effect = error
+            with self.subTest(error=error), self.assertLogs(server.log, "WARNING"):
+                server._watch_reloads(lender, queue.Queue())
 
 
 if __name__ == "__main__":

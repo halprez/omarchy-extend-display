@@ -51,6 +51,7 @@ class Parsing(unittest.TestCase):
             "missing field": {"v": 1, "type": "hello", "session": SESSION},
             "boolean version": {**message(), "v": True},
             "wrong type": message(name=7),
+            "forgotten not a boolean": message(forgotten="yes"),
             "empty string": message(name=""),
             "oversized string": message(name="x" * 129),
             "newline": message(name="a\nb"),

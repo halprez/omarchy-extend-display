@@ -182,6 +182,7 @@ class Connection:
         elif kind == "accepted" and phase == "diagnosing":
             self._apply("diagnosed")
         elif kind == "paired" and phase == "pairing":
+            self._borrower.remember_forgotten(self._host, False)
             for stream in self._streams:
                 stream.paired = stream.paired or stream.monitor == message["monitor"]
             self._apply("paired", monitors=(message["monitor"],))
@@ -205,7 +206,8 @@ class Connection:
             raise Rejected("invalid_value", field="monitors")
         self._check_version()
         self._greeted = True
-        self._send("hello", name=local_name())
+        forgot = {"forgotten": True} if self._borrower.has_forgotten(self._host) else {}
+        self._send("hello", name=local_name(), **forgot)
 
     def _do_pair(self):
         outputs = [f"{state.OUTPUT_PREFIX}{n}" for n in range(1, len(self.state.monitors) + 1)]

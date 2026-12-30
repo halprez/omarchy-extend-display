@@ -199,7 +199,6 @@ class SessionTest(Case):
         self.assertEqual((self.notified, self.processes), ([], []))
 
     def test_an_accepted_computer_pairs_a_new_monitor_without_asking(self):
-        self.lender.note_paired(ADDRESS, WIDE_ID)
         self.hello()
 
         self.pair(TALL_ID)
@@ -225,8 +224,7 @@ class SessionTest(Case):
         self.assertEqual(len(self.known()), 1)
 
     def test_a_computer_that_forgot_us_is_asked_about_again(self):
-        self.lender.note_paired(ADDRESS, WIDE_ID)
-        self.hello()
+        self.say("hello", name="laptop", forgotten=True)
 
         self.pair()
 

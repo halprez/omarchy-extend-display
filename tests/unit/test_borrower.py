@@ -168,6 +168,17 @@ class BorrowerTest(unittest.TestCase):
     def ports(self, host, monitor, busy=frozenset()):
         return self.borrower.instances(host, [monitor], set(busy), outputs=["EXTD-1"])[0]
 
+    def test_a_forgotten_lender_stays_so_until_paired_again(self):
+        self.borrower.remember_forgotten("desk")
+        self.borrower.remember_forgotten("tower")
+        self.borrower.remember_forgotten("desk")
+        self.assertTrue(self.borrower.has_forgotten("desk"))
+
+        self.borrower.remember_forgotten("desk", False)
+
+        self.assertFalse(self.borrower.has_forgotten("desk"))
+        self.assertTrue(self.borrower.has_forgotten("tower"))
+
     def test_choices_and_offer_are_kept_per_lender(self):
         self.borrower.choose(WIDE_ID, "selected", "yes")
 

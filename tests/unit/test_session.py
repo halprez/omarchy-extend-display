@@ -79,13 +79,16 @@ class Phases(unittest.TestCase):
         state = reach("active")
         self.assertEqual(transition(state, event("start", ("c",), sid="s2"), 1), (state, ()))
 
-    def test_config_reload_reapplies_only_while_active(self):
+    def test_config_reload_reapplies_only_while_the_displays_exist(self):
         reload = event("config_reloaded", sid=None)
         self.assertEqual(transition(State(), reload, 0), (State(), ()))
-        for phase in ("diagnosing", "pairing", "reserving", "showing"):
+        cleaning = transition(reach("active"), event("disconnect", sid=None), 1)[0]
+        for state in (reach("diagnosing"), reach("pairing"), reach("reserving"), cleaning):
+            with self.subTest(state.phase):
+                self.assertEqual(transition(state, reload, 1)[1], ())
+        for phase in ("showing", "active"):
             with self.subTest(phase):
-                self.assertEqual(transition(reach(phase), reload, 1)[1], ())
-        self.assertEqual(transition(reach("active"), reload, 1)[1], ("reapply_layout",))
+                self.assertEqual(transition(reach(phase), reload, 1)[1], ("reapply_layout",))
 
 
 class Deadlines(unittest.TestCase):

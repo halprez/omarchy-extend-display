@@ -16,7 +16,7 @@ wire by `monitor`, an opaque id of 16 hex characters.
 
 | Type | From | Fields | Meaning |
 |---|---|---|---|
-| `hello` | borrower | `name` | Opens the session |
+| `hello` | borrower | `name`, `forgotten` (optional) | Opens the session. `forgotten` is `true` after `forget` until a pairing succeeds: the lender drops its acceptance of this computer, so a person is asked again |
 | `offer` | lender | `name`, `monitors[]`, `link_speed` (optional) | Shared monitors only; may be empty. `link_speed` is the lender's wired card in Mb/s |
 | `preferences` | borrower | `monitors[]` of `monitor`, `choices` | Check choices before asking anyone to pair |
 | `accepted` | lender | `monitors[]` of `monitor`, `settings` | The choices are allowed; nothing is reserved yet |
@@ -149,7 +149,7 @@ with 1 and print one error code to standard error. The panel then reads `status 
 | `lend MONITOR KEY VALUE` | `lent`, `allow_changes` (`yes`, `no`), or a default: `resolution`, `rotation`, `scale`, `fps` |
 | `answer ID yes`, `answer ID no` | Reply to `lend.request` |
 | `reclaim MONITOR` | Take a lent monitor back |
-| `forget` | Unpair from the chosen lender, disconnecting first; the next connection asks there again |
+| `forget` | Unpair from the chosen lender, disconnecting first; the next connection asks there again (`hello.forgotten`), even if unpairing failed |
 | `revoke ID` | Lender: forget a computer of `lend.known`, taking back what it uses; its next connection asks here again |
 | `serve` | Lender's end of the control channel; only SSH runs it |
 

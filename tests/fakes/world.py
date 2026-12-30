@@ -403,6 +403,7 @@ class World:
         self.hostname = "desk"
         self._pids = itertools.count(1000)
         self._frames = 0
+        self._transforms = [0, lender_desktop.get("tall_transform", 1)]
         self.lend = self._lender_command("lend")
         self.reclaim = self._lender_command("reclaim")
 
@@ -435,6 +436,13 @@ class World:
         for unit in self.live_sessions():
             if unit.session.done:
                 unit.exit()
+
+    def reload_lender(self):
+        """A Hyprland reload there: rotations set by rules are gone, sessions are told."""
+        self.desk.reload(self._transforms)
+        for unit in self.live_sessions():
+            with self.named("desk"):
+                unit.session.reload()
 
     # Moonlight, on the lender
 
@@ -587,10 +595,9 @@ class Case(unittest.TestCase):
         self.assertEqual(self.world.live_sessions(), [])
         self.assertEqual(self.world.lender.store.load(SESSIONS), {})
         self.assertEqual([p.argv for p in self.world.moonlights if p.poll() is None], [])
-        self.assertEqual(self.world.desk.transforms(), self._transforms())
-
-    def _transforms(self):
-        return [0, self.lender_desktop.get("tall_transform", 1)]
+        self.assertEqual(
+            self.world.desk.transforms(), [0, self.lender_desktop.get("tall_transform", 1)]
+        )
 
 
 BOTH = (WIDE_ID, TALL_ID)

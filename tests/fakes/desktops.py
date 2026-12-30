@@ -75,5 +75,9 @@ class LenderDesktop(Desk):
     def windows(self):
         return tuple(w for w in self.clients if self.alive(w.pid))
 
+    def reload(self, transforms):
+        """Each monitor is back at the transform of the configuration."""
+        self.screens = [replace(m, transform=t) for m, t in zip(self.screens, transforms)]
+
     def transforms(self):
         return [m.transform for m in self.screens]

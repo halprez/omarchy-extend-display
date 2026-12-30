@@ -126,6 +126,8 @@ class Commands:
             host = self._host()
             if self._alive():
                 self._disconnect(wait=True)
+            # Before unpairing: whatever fails next, the lender has to ask again.
+            self.borrower.remember_forgotten(host)
             self.screens.reconcile()
             known = self.borrower.known(host)
             if not known:

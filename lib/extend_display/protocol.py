@@ -178,7 +178,7 @@ def _message(required=None, optional=None):
 
 
 _MESSAGES = {
-    "hello": _message({"name": _text}),
+    "hello": _message({"name": _text}, {"forgotten": _boolean}),
     "offer": _message(
         {"name": _text, "monitors": _array(_offered, MAX_MONITORS)},
         {"link_speed": _integer(1, 1_000_000)},

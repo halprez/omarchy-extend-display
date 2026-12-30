@@ -89,18 +89,12 @@ class KnownComputersTest(Case):
                 self.lender.revoke(ident)
             self.assertEqual(refused.exception.code, "invalid_value")
 
-    def test_losing_a_pairing_it_had_drops_the_acceptance(self):
+    def test_a_computer_that_forgot_us_is_no_longer_accepted(self):
         self.lender.accept("192.0.2.7", "laptop")
-        self.lender.note_paired("192.0.2.7", WIDE_ID)
 
-        self.lender.note_unpaired("192.0.2.7", TALL_ID)
+        self.lender.forget("192.0.2.8")
         self.assertTrue(self.lender.accepts("192.0.2.7"))
-        self.lender.note_unpaired("192.0.2.7", WIDE_ID)
-
-        self.assertEqual(self.known(), [])
-
-    def test_a_pairing_does_not_accept_anybody(self):
-        self.lender.note_paired("192.0.2.7", WIDE_ID)
+        self.lender.forget("192.0.2.7")
 
         self.assertEqual(self.known(), [])
 
@@ -128,6 +122,16 @@ class CleanupTest(Case):
 
         self.assertEqual(self.desk.screens[0].transform, 1)
         self.assertEqual(self.lender.holders(), {WIDE_ID: "laptop"})
+
+    def test_a_reapplied_rotation_keeps_the_saved_original(self):
+        self.dead_session()
+        self.desk.place("DP-1", transform=0)
+
+        self.lender.reapply_rotations(KEY)
+        self.assertEqual(self.desk.screens[0].transform, 1)
+        self.lender.cleanup(KEY)
+
+        self.assertEqual(self.desk.screens[0].transform, 0)
 
     def test_a_rotation_somebody_changed_since_is_not_touched(self):
         self.dead_session()

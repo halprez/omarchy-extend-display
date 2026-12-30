@@ -85,6 +85,14 @@ def transform_for(original, rotation):
     return original // 4 * 4 + rotation // 90
 
 
+def can_reapply(current, original, ours):
+    """Whether to set our rotation again; any third one was chosen on purpose.
+
+    Ours counts too: a reload drops our rule before the monitor turns back.
+    """
+    return current in (original, ours)
+
+
 def pending_request(sessions, now):
     """(session key, request) waiting longest for an answer, or None."""
     waiting = [
@@ -104,16 +112,7 @@ def acceptances(stored):
         for address, entry in stored.items()
         if isinstance(entry, dict)
         and all(isinstance(entry.get(field), str) for field in ("id", "name"))
-        and isinstance(entry.get("paired"), list)
     }
-
-
-def has_forgotten(acceptance, monitor_id):
-    """Whether a computer that is no longer paired for a monitor forgot us on purpose.
-
-    One never paired for it just has a new identity to pair, which needs no question.
-    """
-    return acceptance is not None and monitor_id in acceptance["paired"]
 
 
 def reservations(sessions):

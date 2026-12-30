@@ -28,18 +28,15 @@ class PureRulesTest(unittest.TestCase):
         self.assertTrue(terms.lending_of(monitor(), {"lent": True}).allow_changes)
 
     def test_damaged_acceptances_are_ignored(self):
-        good = {"id": "a", "name": "laptop", "paired": []}
-        stored = {"good": good, "text": "yes", "nameless": {"id": "b", "paired": []},
-                  "unlisted": {"id": "c", "name": "x"}}
+        good = {"id": "a", "name": "laptop"}
+        stored = {"good": good, "text": "yes", "nameless": {"id": "b"}}
 
         self.assertEqual(terms.acceptances(stored), {"good": good})
 
-    def test_only_losing_a_pairing_it_had_means_a_computer_forgot_us(self):
-        acceptance = {"id": "a", "name": "laptop", "paired": [WIDE_ID]}
-
-        self.assertTrue(terms.has_forgotten(acceptance, WIDE_ID))
-        self.assertFalse(terms.has_forgotten(acceptance, "f" * 16))
-        self.assertFalse(terms.has_forgotten(None, WIDE_ID))
+    def test_a_rotation_is_set_again_unless_somebody_chose_another(self):
+        for current, allowed in ((0, True), (1, True), (2, False), (3, False), (4, False)):
+            with self.subTest(current=current):
+                self.assertEqual(terms.can_reapply(current, original=0, ours=1), allowed)
 
     def test_stored_defaults_that_no_longer_fit_are_ignored(self):
         for defaults in ({"rotation": 45}, {"colour": 1}, 7):

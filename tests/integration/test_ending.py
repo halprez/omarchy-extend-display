@@ -111,8 +111,6 @@ class ReloadTest(Connected):
         self.assertEqual(self.laptop.desktop.virtual(), before)
         self.assertEqual(self.laptop.phase, "active")
 
-    # BUG: the layout is only reapplied in `active`; a reload while showing is lost.
-    @unittest.expectedFailure
     def test_a_reload_while_the_streams_are_opening_keeps_the_layout(self):
         self.laptop.commands.server("desk")
         self.laptop.use(*BOTH)
@@ -125,16 +123,25 @@ class ReloadTest(Connected):
 
         self.assertEqual(self.laptop.desktop.virtual(), before)
 
-    # BUG: the lender does not listen for reloads, so a chosen rotation is lost.
-    @unittest.expectedFailure
     def test_a_reload_on_the_lender_keeps_the_chosen_rotation(self):
         self.connect(rotation="90")
 
-        desk = self.world.desk
-        desk.screens = [replace(desk.screens[0], transform=0), *desk.screens[1:]]
+        self.world.reload_lender()
         self.world.run(5)
 
-        self.assertEqual(desk.transforms()[0], 1)
+        self.assertEqual(self.world.desk.transforms()[0], 1)
+        self.laptop.disconnect()
+        self.settle(None)
+
+    def test_a_rotation_somebody_chose_on_the_lender_survives_a_reload(self):
+        self.connect(rotation="90")
+        desk = self.world.desk
+        desk.screens = [replace(desk.screens[0], transform=2), *desk.screens[1:]]
+
+        for session in self.world.live_sessions():
+            session.session.reload()
+
+        self.assertEqual(desk.transforms()[0], 2)
 
     def test_a_reload_in_the_middle_of_cleaning_up_does_not_bring_anything_back(self):
         self.connect()

@@ -82,7 +82,8 @@ def transition(state, event, now):
         seen = {monitor: now for monitor in event.monitors if monitor in state.monitors}
         return replace(state, last_heard=now, video={**state.video, **seen}), ()
     if event.kind == "config_reloaded":
-        return state, ("reapply_layout",) if state.phase == "active" else ()
+        displays_exist = state.phase in ("showing", "active")
+        return state, ("reapply_layout",) if displays_exist else ()
     return _advance(state, event, now)
 
 

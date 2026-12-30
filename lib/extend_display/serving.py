@@ -105,6 +105,15 @@ class Session:
         except Exception as error:
             self._fail(error)
 
+    def reload(self):
+        """Hyprland reloaded its configuration, which forgets the rotations we set."""
+        if self.done:
+            return
+        try:
+            self._lender.reapply_rotations(self._key)
+        except Exception as error:
+            self._fail(error)
+
     def tick(self):
         if self.done:
             return
@@ -177,6 +186,8 @@ class Session:
     def _open(self, hello):
         self._session, self._name = hello["session"], hello["name"]
         self._lender.reconcile()
+        if hello.get("forgotten"):
+            self._lender.forget(self._address)
         with self._lender.store.update(SESSIONS) as sessions:
             sessions[self._key] = {"name": self._name, "address": self._address}
         holders = self._lender.holders(but=self._key)
@@ -255,7 +266,6 @@ class Session:
             if self._has_approval(pairing):
                 self._complete(pairing)
         elif pairing.process is None:
-            self._lender.note_unpaired(self._address, pairing.monitor)
             if self._has_approval(pairing):
                 pairing.process = self._launch(
                     moonlight.pair_argv(self._address, pairing.port, pairing.pin)
@@ -273,7 +283,6 @@ class Session:
         if self._approved:
             self._lender.accept(self._address, self._name)
             self._approved = False  # from here on the list decides, so that revoking counts
-        self._lender.note_paired(self._address, pairing.monitor)
         self._send("paired", monitor=pairing.monitor)
 
     def _check_paired(self, port):

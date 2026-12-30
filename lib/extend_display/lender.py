@@ -91,20 +91,12 @@ class Lender:
 
     def accept(self, address, name):
         with self.store.update(KNOWN) as known:
-            known[address] = {"id": secrets.token_hex(8), "name": name, "paired": []}
+            known[address] = {"id": secrets.token_hex(8), "name": name}
 
-    def note_paired(self, address, monitor_id):
-        """Remember the pairing of an accepted computer; nothing for any other."""
+    def forget(self, address):
+        """Drop the acceptance of a computer that says it forgot us."""
         with self.store.update(KNOWN) as known:
-            entry = terms.acceptances(known).get(address)
-            if entry is not None and monitor_id not in entry["paired"]:
-                entry["paired"].append(monitor_id)
-
-    def note_unpaired(self, address, monitor_id):
-        """Drop the acceptance of a computer that turns out to have forgotten us."""
-        with self.store.update(KNOWN) as known:
-            if terms.has_forgotten(terms.acceptances(known).get(address), monitor_id):
-                del known[address]
+            known.pop(address, None)
 
     def revoke(self, computer_id):
         """Forget an accepted computer and take back the monitors it uses."""
@@ -178,6 +170,14 @@ class Lender:
             original = rotations.get(monitor.description, [monitor.transform])[0]
             rotations[monitor.description] = [original, transform]
         self._transform(monitor, transform)
+
+    def reapply_rotations(self, key):
+        """Turn again what a Hyprland reload turned back; the saved originals stay."""
+        rotations = self.store.load(SESSIONS).get(key, {}).get("rotations", {})
+        for description, (original, ours) in rotations.items():
+            monitor = self.hyprland.monitor_described(description)
+            if monitor is not None and terms.can_reapply(monitor.transform, original, ours):
+                self._transform(monitor, ours)
 
     def cleanup(self, key):
         """Give back everything a session took. Safe to repeat and to interrupt."""
