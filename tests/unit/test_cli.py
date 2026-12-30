@@ -35,6 +35,7 @@ class CommandsTest(unittest.TestCase):
         self.environments = []
         self.while_waiting = lambda: None
         self.supervisor = None
+        self.unit_state = "active"
         config = Path(directory.name, "ssh_config")
         config.write_text("Host desk\nHost *\n")
         case = self
@@ -80,6 +81,10 @@ class CommandsTest(unittest.TestCase):
             key = argv[-1]
             self.supervisor = self.store.hold(key)
             self.addCleanup(self.stop_supervisor)
+        if argv[:3] == ["systemctl", "--user", "show"]:
+            return f"{self.unit_state}\n"
+        if argv[:3] == ["systemctl", "--user", "stop"] and "--no-block" not in argv:
+            self.stop_supervisor()
         return ""
 
     def stop_supervisor(self):
@@ -158,6 +163,25 @@ class CommandsTest(unittest.TestCase):
             self.run_calls[-1],
             ["systemctl", "--user", "stop", "--no-block", f"extend-display-use-{key}.service"],
         )
+
+    def test_connecting_while_the_last_connection_ends_waits_and_starts_a_new_one(self):
+        for again in ("connect", "toggle"):
+            with self.subTest(again):
+                self.setUp()
+                self.ready()
+                self.commands.connect()
+                first = self.store.load(CONNECTION)["key"]
+                self.commands.disconnect()
+                self.unit_state = "deactivating"
+
+                getattr(self.commands, again)()
+
+                self.assertIn(
+                    ["systemctl", "--user", "stop", f"extend-display-use-{first}.service"],
+                    self.run_calls,
+                )
+                self.assertEqual(len(self.units()), 2)
+                self.assertNotEqual(self.store.load(CONNECTION)["key"], first)
 
     def test_disconnecting_when_not_connected_does_nothing(self):
         self.commands.disconnect()

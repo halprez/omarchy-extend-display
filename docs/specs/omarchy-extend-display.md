@@ -270,8 +270,9 @@ lo usa y ofrece Recuperar.
   demuestra que haya imagen.
 - **Una instancia de Sunshine por pantalla**, con configuración, identidad y
   credenciales propias en `~/.local/state/extend-display/`. No lee ni escribe en
-  `~/.config/sunshine`. Cada una usa una base de puertos separada por 100
-  (48089, 48189…), y el arranque comprueba que estén libres.
+  `~/.config/sunshine`. Cada una usa una base de puertos libre elegida al azar,
+  de 100 en 100 desde 48089: Moonlight recuerda qué Sunshine vio en cada puerto
+  y no acepta otro en él.
 - **`capture = wlr`:** con la captura por portal, Sunshine se queda esperando un
   diálogo que nadie ve.
 - **Monitores con `hyprctl eval 'hl.monitor({...})'`**, la sintaxis Lua.

@@ -124,7 +124,8 @@ class Commands:
 
     def toggle(self):
         with self._exclusive():
-            self._disconnect() if self._alive() else self._connect()
+            leave = self._alive() and not self._stopping()
+            self._disconnect() if leave else self._connect()
 
     def forget(self):
         """Unpair every identity made for the chosen lender; the identities stay."""
@@ -184,7 +185,9 @@ class Commands:
 
     def _connect(self):
         if self._alive():
-            return
+            if not self._stopping():
+                return
+            self._disconnect(wait=True)
         self.screens.reconcile()
         host = self._host()
         if not self.borrower.selected(host):
@@ -208,13 +211,19 @@ class Commands:
                 raise desktop.Failed("the supervisor did not start")
             self._sleep(0.05)
 
+    def _unit(self):
+        return client.unit_name(self.store.load(connection.CONNECTION)["key"])
+
+    def _stopping(self):
+        argv = ["systemctl", "--user", "show", "--property=ActiveState", "--value", self._unit()]
+        return self._run(argv).strip() == "deactivating"
+
     def _disconnect(self, *, wait=False):
         if not self._alive():
             self.screens.reconcile()
             return
-        unit = client.unit_name(self.store.load(connection.CONNECTION)["key"])
         flags = [] if wait else ["--no-block"]
-        self._run(["systemctl", "--user", "stop", *flags, unit], timeout=30)
+        self._run(["systemctl", "--user", "stop", *flags, self._unit()], timeout=30)
 
     def _unpair(self, instance, env):
         instance.prepare()
