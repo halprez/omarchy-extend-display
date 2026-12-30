@@ -5,6 +5,7 @@ Written against Sunshine v2026.914.233613.
 """
 
 import base64
+import hashlib
 import http.client
 import json
 import os
@@ -26,6 +27,7 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}")
 _OUTPUT = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,31}")
 _MAX_CLIENT_NAME = 128  # bytes
 _PIN_TIMEOUT = 15  # the answer waits for Moonlight to finish the handshake
+_SCREEN_VARIABLES = ("WAYLAND_DISPLAY", "DISPLAY")
 
 
 def check_version(run=run):
@@ -34,16 +36,41 @@ def check_version(run=run):
         raise Failed("this Sunshine version is not supported")
 
 
-def stop(process):
-    """End a Sunshine process started by us; nothing to do if it already ended."""
-    if process.poll() is not None:
-        return
-    process.terminate()
-    try:
-        process.wait(3)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
+def without_screen(env):
+    """`env` for a Sunshine that only pairs or unpairs: it finds no screen to capture.
+
+    With `capture = wlr` and no display variable it has no capture method at all,
+    so it never falls back to a real monitor while its output does not exist.
+    """
+    return {name: value for name, value in env.items() if name not in _SCREEN_VARIABLES}
+
+
+def password_hash(password, salt):
+    """As Sunshine stores it: SHA-256, last byte first, in upper case hexadecimal."""
+    return hashlib.sha256((password + salt).encode()).digest()[::-1].hex().upper()
+
+
+def with_credentials(data, password, salt):
+    """The state file contents, with credentials that match `password`."""
+    ours = data.get("username") == USERNAME and isinstance(data.get("salt"), str)
+    if ours and data.get("password") == password_hash(password, data["salt"]):
+        return data
+    credentials = {"username": USERNAME, "salt": salt, "password": password_hash(password, salt)}
+    return {**data, **credentials}
+
+
+def stop(*processes):
+    """End Sunshine processes started by us, all at once; ended ones are left alone."""
+    running = [process for process in processes if process.poll() is None]
+    for process in running:
+        process.terminate()
+    deadline = time.monotonic() + 3
+    for process in running:
+        try:
+            process.wait(max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 class Instance:
@@ -76,20 +103,50 @@ class Instance:
             raise Failed("the instance has no password") from None
 
     def prepare(self):
-        """Write what a run needs, keeping the identity and password of earlier runs."""
+        """Write what a run needs, keeping the identity and password of earlier runs.
+
+        Sunshine never starts without credentials, or with whoever a PIN that
+        was not confirmed may have paired.
+        """
         for directory in (self.directory, self.directory / "credentials"):
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             directory.chmod(0o700)
-        state = self.directory / "state.json"
-        if not state.exists():
-            # A new unique id would make Moonlight see another computer.
-            identity = {"uniqueid": str(uuid.uuid4()).upper(), "named_devices": []}
-            _write_private(state, json.dumps({"root": identity}))
         if not (self.directory / "password").exists():
             _write_private(self.directory / "password", secrets.token_urlsafe(24))
+        self._prepare_state()
         apps = {"env": {}, "apps": [{"name": APP}]}
         _write_private(self.directory / "apps.json", json.dumps(apps))
         _write_private(self.directory / "sunshine.conf", self._config())
+
+    def mark_unconfirmed(self):
+        """A PIN is about to be delivered, to whoever is asking."""
+        _write_private(self._unconfirmed, "")
+
+    def confirm(self):
+        """The PIN paired the computer it was meant for, and no other."""
+        self._unconfirmed.unlink(missing_ok=True)
+
+    @property
+    def _unconfirmed(self):
+        return self.directory / "unconfirmed"
+
+    def _prepare_state(self):
+        path = self.directory / "state.json"
+        try:
+            stored = json.loads(path.read_bytes()) if path.exists() else None
+            if stored is None:
+                # A new unique id would make Moonlight see another computer.
+                data = {"root": {"uniqueid": str(uuid.uuid4()).upper(), "named_devices": []}}
+            else:
+                data = stored
+                if self._unconfirmed.exists():
+                    data = {**data, "root": {**data["root"], "named_devices": []}}
+            data = with_credentials(data, self.password, secrets.token_hex(8))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            raise Failed("the instance's state file is damaged") from None
+        if data != stored:
+            _write_private(path, json.dumps(data, ensure_ascii=False))
+        self.confirm()
 
     def argv(self):
         return ["sunshine", str(self.directory / "sunshine.conf")]
@@ -124,17 +181,15 @@ class Api:
         self._sleep = sleep
 
     def wait_ready(self, timeout=15):
-        """Return once the API accepts our password, setting it on the first run."""
+        """Return once the API accepts our password."""
         deadline = self._clock() + timeout
         while True:
             try:
                 status, _ = self._request("GET", "/api/pin")
                 if status == 200:
                     return
-                if status == 401:
+                if status in (401, 307):  # 307: it did not load any credentials
                     raise Failed("Sunshine does not accept the instance's password")
-                if status == 307:  # no credentials yet
-                    self._set_password()
             except _Unreachable:
                 pass
             if self._clock() >= deadline:
@@ -142,33 +197,31 @@ class Api:
             self._sleep(0.5)
 
     def submit_pin(self, pin, client_name):
-        """Answer the pending pairing request; False while there is none or it fails."""
+        """Deliver the PIN to the only pending request.
+
+        None: nothing is pending, and the PIN has not left. True: it paired, and
+        that is the only computer paired. False: anything else; the PIN must not
+        be delivered again. A failure raised here happened before delivering it.
+        """
         pairings = self._get("/api/pin").get("pairings") or []
         if not pairings:
-            return False
+            return None
         if len(pairings) > 1:
-            raise Failed("several computers are asking to pair")
+            return False
         name = client_name.encode()[:_MAX_CLIENT_NAME].decode(errors="ignore")
         body = {"pairing_id": pairings[0]["id"], "pin": pin, "name": name}
-        return self._post("/api/pin", body, timeout=_PIN_TIMEOUT).get("status") is True
+        self._instance.mark_unconfirmed()
+        try:
+            if self._post("/api/pin", body, timeout=_PIN_TIMEOUT).get("status") is not True:
+                return False
+            return len(self._get("/api/clients/list").get("named_certs") or ()) == 1
+        except (Failed, TypeError, ValueError):  # an answer that makes no sense, too
+            return False
 
     def unpair(self):
         """Forget every computer paired with this instance."""
         if self._post("/api/clients/unpair-all", {}).get("status") is not True:
             raise Failed("Sunshine did not unpair")
-
-    def _set_password(self):
-        password = self._instance.password
-        body = {
-            "currentUsername": "",
-            "currentPassword": "",
-            "newUsername": USERNAME,
-            "newPassword": password,
-            "confirmNewPassword": password,
-        }
-        status, _ = self._request("POST", "/api/password", body)
-        if status != 200:
-            raise Failed("Sunshine did not take the password")
 
     def _get(self, path):
         return self._expect_object(*self._request("GET", path))

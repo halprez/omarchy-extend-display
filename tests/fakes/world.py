@@ -30,6 +30,7 @@ from extend_display.state import Store
 
 from ..unit.lender_case import TALL_ID, WIDE_ID, Clock, Done
 from .desktops import BorrowerDesktop, LenderDesktop
+from .sunshine_web import PairingRequest, SunshineWeb, paired_clients
 
 STEP = 0.5
 
@@ -44,8 +45,8 @@ class _Now:
 
 
 class _Process:
-    def __init__(self, argv, pid):
-        self.argv, self.pid, self.returncode = argv, pid, None
+    def __init__(self, argv, pid, env=None):
+        self.argv, self.pid, self.env, self.returncode = argv, pid, env, None
 
     def poll(self):
         return self.returncode
@@ -142,8 +143,8 @@ class Computer:
         self.screens = Screens(self.store, connect=lambda: self.desktop, sleep=lambda _: None)
         self.connection = self.unit = self.lock = self.key = None
         self.sunshines, self.stopped = [], []
-        self.paired = {}  # instance directory -> computers paired with it
-        self.passwords = {}
+        self.delivered = []  # (computer, PIN) of every PIN a Sunshine was given
+        self.environ = {"HOME": "/h", "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-1"}
         self.frozen = False  # Sunshine alive but sending no frames
         self.commands = Commands(
             self.store,
@@ -221,7 +222,7 @@ class Computer:
             borrower=Borrower(self.store),
             screens=self.screens,
             send=self.unit.up.channel.send,
-            env={},
+            env=self.environ,
             clock=self.world.clock,
             popen=self._sunshine,
             api=self._api,
@@ -315,14 +316,14 @@ class Computer:
     # Sunshine
 
     def _sunshine(self, argv, **options):
-        process = _Process(argv, self.world.pid())
+        process = _Process(argv, self.world.pid(), options.get("env"))
         config = dict(
             line.split(" = ", 1) for line in Path(argv[1]).read_text().splitlines()
         )
         process.port = int(config["port"])
         process.output = config["output_name"]
         process.directory = Path(argv[1]).parent
-        process.request = None  # the PIN a Moonlight is asking with
+        process.pending = []  # pairing requests
         self.sunshines.append(process)
         return process
 
@@ -331,45 +332,16 @@ class Computer:
 
     def _api(self, instance):
         def connect(timeout):
-            return _SunshineWeb(self, instance.web_port - 1)
+            process = self.sunshine_at(instance.port)
+            if process is None:
+                raise ConnectionRefusedError
+            return SunshineWeb(process.directory, process.pending, delivered=self.delivered)
 
         return sunshine.Api(instance, connect=connect, clock=self.world.clock, sleep=lambda _: None)
 
 
-class _SunshineWeb:
-    """The HTTPS API of one running instance."""
-
-    def __init__(self, computer, port):
-        self.computer, self.port = computer, port
-
-    def request(self, method, path, payload, headers):
-        process = self.computer.sunshine_at(self.port)
-        if process is None:
-            raise ConnectionRefusedError
-        self.status, self.body = 200, {"status": True}
-        directory = process.directory
-        if path == "/api/password":
-            self.computer.passwords[directory] = json.loads(payload)["newPassword"]
-        elif directory not in self.computer.passwords:
-            self.status = 307
-        elif path == "/api/csrf-token":
-            self.body = {"csrf_token": "t"}
-        elif path == "/api/clients/unpair-all":
-            self.computer.paired.pop(directory, None)
-        elif method == "GET":
-            self.body = {"pairings": [{"id": "1"}] if process.request else []}
-        else:
-            asked = process.request
-            self.body = {"status": bool(asked) and asked.pin == json.loads(payload)["pin"]}
-            if self.body["status"]:
-                self.computer.paired.setdefault(directory, set()).add("desk")
-                process.request = None
-
-    def getresponse(self):
-        return types.SimpleNamespace(status=self.status, read=lambda: json.dumps(self.body))
-
-    def close(self):
-        pass
+def _identity(directory):
+    return json.loads((directory / "state.json").read_text())["root"]["uniqueid"]
 
 
 class _Nothing:
@@ -400,6 +372,7 @@ class World:
         self.moonlight_opens = True
         self.computers, self.sessions = [], []
         self.moonlights, self.notifications, self.asked = [], [], []
+        self.remembered = {}  # (host, port) -> identity Moonlight paired with there
         self.hostname = "desk"
         self._pids = itertools.count(1000)
         self._frames = 0
@@ -455,19 +428,30 @@ class World:
         borrower = next(c for c in self.computers if c.address == process.host)
         instance = borrower.sunshine_at(process.port)
         if argv[1] == "pair":
-            instance.request = types.SimpleNamespace(pin=argv[-1])
+            # An identity other than the remembered one: "Found unexpected PC", and no PIN.
+            if self._expected_identity(process.host, instance):
+                instance.pending.append(PairingRequest("desk", argv[-1]))
         elif self.moonlight_opens:
             title = "Display - Moonlight"
             window = hypr.Window(f"0x{process.pid:x}", process.pid, title, 99, 1, False)
             self.desk.clients.append(window)
         return process
 
+    def _expected_identity(self, host, instance):
+        remembered = self.remembered.get((host, instance.port))
+        return remembered in (None, _identity(instance.directory))
+
     def moonlight_list(self, argv, **options):
         host, _, port = argv[-1].rpartition(":")
         borrower = next(c for c in self.computers if c.address == host)
         instance = borrower.sunshine_at(int(port))
-        if instance is None or "desk" not in borrower.paired.get(instance.directory, ()):
+        if (
+            instance is None
+            or not self._expected_identity(host, instance)
+            or "desk" not in paired_clients(instance.directory)
+        ):
             raise desktop.Failed("moonlight exited with 1")
+        self.remembered[host, instance.port] = _identity(instance.directory)
         return ""
 
     def streams(self):

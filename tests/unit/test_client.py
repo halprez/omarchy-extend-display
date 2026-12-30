@@ -7,13 +7,14 @@ from unittest import mock
 
 from extend_display import Rejected, client, hypr, protocol
 from extend_display.borrower import Borrower
-from extend_display.connection import CONNECTION, Connection, error_of
+from extend_display.connection import CONNECTION, Connection, error_of, expected_settings
+from extend_display.desktop import Failed
 from extend_display.lender import SESSIONS
 from extend_display.screens import DESKTOP, Screens
 from extend_display.serving import Session
 from extend_display.state import Store
 
-from .borrower_case import Desktop
+from .borrower_case import Desktop, offered
 from .lender_case import Case, Done, KEY, Process, TALL_ID, WIDE_ID
 
 MINE = "9" * 16
@@ -118,7 +119,7 @@ class ConnectionTest(Case):
                 if waiting:
                     case.pins.append(pin)
                     case.paired.add(self.instance.port)
-                return waiting
+                return True if waiting else None
 
         def popen(argv, **options):
             process = Process(argv, 2000 + len(self.sunshines))
@@ -315,12 +316,78 @@ class ConnectionTest(Case):
         self.assertEqual(self.desktop.positions(), expected)
         self.assertIn("place", [entry[0] for entry in self.desktop.log])
 
+    def test_a_display_of_another_size_than_asked_is_never_created(self):
+        connection = self.connection(WIDE_ID)
+        connection.start()
+        parse = protocol.parse
+
+        def hostile(line):
+            message = parse(line)
+            if message["type"] == "reserved":
+                message["monitors"][0]["settings"] |= {"resolution": [16384, 16384]}
+            return message
+
+        with mock.patch.object(protocol, "parse", hostile):
+            self.exchange(connection)
+            self.run_for(connection, 8)
+
+        self.assert_ended(connection, "invalid_value", field="settings", monitor=WIDE_ID)
+        self.assertNotIn("create", [entry[0] for entry in self.desktop.log])
+
+    def test_ssh_ending_before_the_offer_means_unreachable(self):
+        connection = self.connection()
+        connection.start()
+
+        connection.receive("eof")
+
+        self.assert_ended(connection, "unreachable")
+
+    def test_a_channel_that_cannot_be_written_to_before_the_offer_too(self):
+        connection = self.connection()
+
+        def broken(message):
+            raise Failed("broken pipe")
+
+        connection._send_message = broken
+        connection.start()
+
+        self.assert_ended(connection, "unreachable")
+
+    def test_a_heartbeat_already_queued_survives_a_stall(self):
+        connection = self.connect()
+        self.clock.now += 30
+
+        heartbeat = {"v": 1, "type": "heartbeat", "video": [WIDE_ID, TALL_ID]}
+        connection.receive("message", {**heartbeat, "session": self.sent[0]["session"]})
+        connection.tick()
+
+        self.assertEqual(self.record()["phase"], "active")
+
     def test_pins_are_not_written_down(self):
         self.connect()
 
         saved = "".join(p.read_text() for p in self.mine.store.directory.rglob("*") if p.is_file())
         for pin in self.pins:
             self.assertNotIn(f'"{pin}"', saved)
+
+
+class ExpectedSettings(unittest.TestCase):
+    def test_the_choices_over_the_lenders_values(self):
+        wanted = expected_settings(offered(), {"resolution": [1600, 900]})
+        self.assertEqual(
+            wanted, {"resolution": [1600, 900], "rotation": 0, "scale": 1, "fps": 60}
+        )
+
+    def test_choices_the_lender_does_not_allow_are_left_out(self):
+        wanted = expected_settings(offered(allow_changes=False), {"resolution": [1600, 900]})
+        self.assertEqual(wanted, offered()["settings"])
+
+    def test_values_out_of_range_are_expected_from_nobody(self):
+        for allow in (True, False):
+            entry = offered(allow_changes=allow)
+            entry["settings"] |= {"resolution": [16384, 16384]}
+            with self.subTest(allow=allow):
+                self.assertIsNone(expected_settings(entry, {}))
 
 
 class UnitTest(unittest.TestCase):
@@ -397,8 +464,8 @@ class OfferTest(unittest.TestCase):
     def test_an_error_is_passed_on(self):
         self.assert_refused("no_graphical_session", [{"type": "error", "code": "no_graphical_session"}])
 
-    def test_a_closed_channel_is_a_lost_link(self):
-        self.assert_refused("link_lost", [])
+    def test_ssh_ending_before_the_offer_means_unreachable(self):
+        self.assert_refused("unreachable", [])
 
     def test_a_lender_that_says_nothing_is_given_up_on(self):
         self.assert_refused("reply_timeout", [], timeout=0.05)

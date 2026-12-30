@@ -138,6 +138,34 @@ class Deadlines(unittest.TestCase):
         self.assertTrue(session.link_lost(0, 10.1))
 
 
+class Stall(unittest.TestCase):
+    def test_a_queued_heartbeat_counts_before_silence_is_judged(self):
+        state, actions = transition(reach("active"), event("heartbeat", MONITORS), 25)
+        self.assertEqual((state.phase, actions), ("active", ()))
+        self.assertEqual(transition(state, event("tick", sid=None), 26)[0].phase, "active")
+
+    def test_nor_does_another_queued_message_end_it_before_the_heartbeat(self):
+        state, _ = transition(reach("showing"), event("shown", ("a",)), 11)
+        self.assertEqual(state.phase, "showing")
+
+
+class PairingStep(unittest.TestCase):
+    def test_every_combination(self):
+        for confirmed, running, outcome, expected in (
+            (False, False, None, "submit"),
+            (True, False, None, "paired"),
+            (False, True, None, "wait"),
+            (True, True, None, "wait"),
+            (False, False, True, "wait"),
+            (True, False, True, "paired"),
+            (False, False, False, "reject"),
+            (True, False, False, "reject"),
+        ):
+            with self.subTest(confirmed=confirmed, running=running, outcome=outcome):
+                step = session.pairing_step(confirmed, running, outcome)
+                self.assertEqual(step, expected)
+
+
 class Contract(unittest.TestCase):
     def test_bar_shows_three_states(self):
         self.assertEqual(set(session.BAR_STATE.values()), {"idle", "connecting", "active"})

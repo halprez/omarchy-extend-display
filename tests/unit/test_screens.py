@@ -10,12 +10,15 @@ from extend_display.screens import (
     Display,
     Screens,
     can_restore,
+    original_position,
     plan,
     stray_windows,
+    to_restore,
 )
 from extend_display.state import Store
 
 from .borrower_case import Desktop
+from .lender_case import monitor
 
 KEY = "1" * 16
 RIGHT = Display("EXTD-1", (1920, 1080), 1, 60, "right")
@@ -50,6 +53,28 @@ class RulesTest(unittest.TestCase):
         ]
 
         self.assertEqual([w.address for w in stray_windows(windows, {2})], ["0x1"])
+
+
+class LaterRulesTest(unittest.TestCase):
+    def test_what_to_put_back_now_and_what_to_keep(self):
+        before, ours = (0, 0), (1080, 0)
+        entries = {
+            "here": (before, ours),
+            "moved by the user": (before, ours),
+            "unplugged": (before, ours),
+            "unplugged but never moved": (before, before),
+        }
+
+        moves, absent = to_restore(entries, {"here": ours, "moved by the user": (9, 9)})
+
+        self.assertEqual(moves, {"here": before})
+        self.assertEqual(absent, {"unplugged": [[0, 0], [1080, 0]]})
+
+    def test_the_original_position_of_a_monitor_seen_again(self):
+        owed = [[0, 0], [1080, 0]]
+        self.assertEqual(original_position((1080, 0), owed), (0, 0))
+        self.assertEqual(original_position((9, 9), owed), (9, 9))
+        self.assertEqual(original_position((9, 9), None), (9, 9))
 
 
 class ScreensTest(unittest.TestCase):
@@ -173,6 +198,65 @@ class ScreensTest(unittest.TestCase):
         os.close(alive)
         self.screens.reconcile()
         self.assertEqual(list(self.desktop.positions()), ["eDP-1"])
+
+    def plug(self, name, x):
+        self.desktop.screens.append(monitor(f"Example {name}", name, x, ident=9))
+
+    def unplug(self, name):
+        gone = next(m for m in self.desktop.screens if m.name == name)
+        self.desktop.screens.remove(gone)
+        return gone
+
+    def test_an_unplugged_monitor_is_put_back_when_it_returns(self):
+        self.plug("DP-7", 1920)
+        self.create()
+        gone = self.unplug("DP-7")
+
+        self.screens.cleanup(KEY)
+        self.desktop.screens.append(gone)
+        self.screens.reconcile()
+
+        self.assertEqual(self.desktop.positions()["DP-7"], (1920, 0))
+        self.assertEqual(self.store.load(DESKTOP), {})
+
+    def test_an_unplugged_monitor_blocks_no_new_connection(self):
+        self.plug("DP-7", 1920)
+        self.create()
+        gone = self.unplug("DP-7")
+        self.screens.cleanup(KEY)
+        self.screens.reconcile()
+
+        self.create()
+        self.desktop.screens.append(gone)  # still where the first connection left it
+        self.screens.apply(KEY)
+        self.screens.cleanup(KEY)
+
+        self.assertEqual(self.desktop.positions(), {"eDP-1": (0, 0), "DP-7": (1920, 0)})
+        self.assertEqual(self.store.load(DESKTOP), {})
+
+    def test_what_is_owed_survives_another_connection_without_that_monitor(self):
+        self.plug("DP-7", 1920)
+        self.create()
+        gone = self.unplug("DP-7")
+        self.screens.cleanup(KEY)
+
+        self.create()
+        self.screens.cleanup(KEY)
+        self.desktop.screens.append(gone)
+        self.screens.reconcile()
+
+        self.assertEqual(self.desktop.positions()["DP-7"], (1920, 0))
+
+    def test_a_monitor_plugged_in_meanwhile_gets_its_position_back(self):
+        self.create()
+        self.plug("DP-7", 6000)
+
+        self.screens.apply(KEY)
+        self.screens.apply(KEY)
+        self.assertNotEqual(self.desktop.positions()["DP-7"], (6000, 0))
+        self.screens.cleanup(KEY)
+
+        self.assertEqual(self.desktop.positions(), {"eDP-1": (0, 0), "DP-7": (6000, 0)})
 
     def test_nothing_is_created_over_an_unrestored_layout(self):
         self.create()

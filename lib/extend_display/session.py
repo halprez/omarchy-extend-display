@@ -63,6 +63,22 @@ def link_lost(last_heard, now):
     return now - last_heard > SILENCE_TIMEOUT
 
 
+def pairing_step(confirmed, running, outcome):
+    """What to do about a screen that is not paired yet: wait, reject, paired or submit.
+
+    `confirmed`: the lender says it is paired. `running`: an attempt to deliver
+    the PIN has not finished. `outcome`: None while no PIN has been delivered,
+    True if it paired exactly the one computer, False otherwise.
+    """
+    if running:
+        return "wait"
+    if outcome is False:
+        return "reject"
+    if confirmed:
+        return "paired"
+    return "submit" if outcome is None else "wait"
+
+
 def transition(state, event, now):
     if state.phase == "idle":
         return _start(state, event, now)
@@ -71,7 +87,8 @@ def transition(state, event, now):
     if state.phase == "cleaning":
         return (State(error=state.error), ()) if event.kind == "cleaned" else (state, ())
 
-    failure = _expired(state, now)
+    # Silence is judged on ticks only: what was queued behind a stall is heard first.
+    failure = _expired(state, now, silence=event.kind == "tick")
     if failure:
         return _clean(state, failure)
     if event.kind == "disconnect":
@@ -100,12 +117,12 @@ def _start(state, event, now):
     return started, ("diagnose",)
 
 
-def _expired(state, now):
-    if link_lost(state.last_heard, now):
+def _expired(state, now, *, silence):
+    if silence and link_lost(state.last_heard, now):
         return "link_lost"
     if state.deadline is not None and now >= state.deadline:
         return _TIMEOUT_CODES[state.phase]
-    if state.phase == "active":
+    if silence and state.phase == "active":
         if any(now - seen > VIDEO_TIMEOUT for seen in state.video.values()):
             return "video_lost"
     return None

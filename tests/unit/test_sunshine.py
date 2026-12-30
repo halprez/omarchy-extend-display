@@ -1,3 +1,4 @@
+import hashlib
 import json
 import stat
 import subprocess
@@ -7,14 +8,26 @@ from pathlib import Path
 from unittest import mock
 
 from extend_display.desktop import Failed
-from extend_display.sunshine import Api, Instance, check_version, stop
+from extend_display.sunshine import (
+    Api,
+    Instance,
+    check_version,
+    password_hash,
+    stop,
+    with_credentials,
+    without_screen,
+)
 
 
 class Sunshine:
     """The web API as far as we use it: status and JSON per request."""
 
-    def __init__(self, *, has_password=True, pairings=(), refuse_connections=0):
+    def __init__(
+        self, *, has_password=True, pairings=(), refuse_connections=0, paired=True, clients=1
+    ):
         self.has_password = has_password
+        self.paired = paired  # what a PIN attempt answers
+        self.clients = clients  # how many are paired afterwards
         self.pairings = list(pairings)
         self.refuse_connections = refuse_connections
         self.requests = []
@@ -23,16 +36,17 @@ class Sunshine:
         return _Connection(self)
 
     def answer(self, method, path, body):
-        if path == "/api/password":
-            self.has_password = True
-            return 200, {"status": True}
+        if path == "/api/clients/list":
+            return 200, {"named_certs": [{}] * self.clients}
         if not self.has_password:
             return 307, None
         if path == "/api/csrf-token":
             return 200, {"csrf_token": "token"}
         if method == "GET":
             return 200, {"pairings": self.pairings}
-        return 200, {"status": True}
+        if path == "/api/pin" and self.paired is None:
+            return 500, None
+        return 200, {"status": self.paired if path == "/api/pin" else True}
 
 
 class _Connection:
@@ -118,12 +132,71 @@ class Prepare(InstanceTest):
                 Instance(self.directory, name=name, output=output, port=48089)
 
 
+class Credentials(InstanceTest):
+    def state(self):
+        return json.loads(self.read("state.json"))
+
+    def assert_credentials(self, state):
+        digest = hashlib.sha256((self.instance.password + state["salt"]).encode()).digest()
+        self.assertEqual(state["username"], "extend-display")
+        self.assertEqual(state["password"], bytes(reversed(digest)).hex().upper())
+
+    def test_the_first_state_file_already_has_them(self):
+        state = self.state()
+        self.assert_credentials(state)
+        self.assertEqual(state["root"]["named_devices"], [])
+
+    def test_the_format_is_sunshines(self):
+        # util::hex(crypto::hash(password + salt)) of v2026.914.233613: SHA-256("ab"),
+        # last byte first
+        digest = "fb8e20fc2e4c3f248c60c39bd652f3c1347298bb977b8b4d5903b85055620603"
+        self.assertEqual(password_hash("a", "b"), bytes.fromhex(digest)[::-1].hex().upper())
+
+    def test_matching_credentials_are_left_alone_and_others_replaced(self):
+        data = {"root": {}, **with_credentials({}, "secret", "salt")}
+        self.assertIs(with_credentials(data, "secret", "other"), data)
+        replaced = with_credentials(data, "changed", "other")
+        self.assertEqual((replaced["salt"], replaced["root"]), ("other", {}))
+
+    def test_a_state_file_without_them_gets_them_and_keeps_the_rest(self):
+        root = {"uniqueid": "X", "named_devices": [{"name": "desk"}]}
+        (self.directory / "state.json").write_text(json.dumps({"root": root}))
+
+        self.instance.prepare()
+
+        self.assertEqual(self.state()["root"], root)
+        self.assert_credentials(self.state())
+
+    def test_a_pin_that_was_not_confirmed_leaves_nobody_paired(self):
+        state = self.state()
+        state["root"]["named_devices"] = [{"name": "intruder"}]
+        (self.directory / "state.json").write_text(json.dumps(state))
+        self.instance.prepare()
+        self.assertEqual(self.state(), state)
+
+        self.instance.mark_unconfirmed()
+        self.instance.prepare()
+
+        self.assertEqual(self.state()["root"]["named_devices"], [])
+        self.assertEqual(self.state()["root"]["uniqueid"], state["root"]["uniqueid"])
+
+    def test_a_damaged_state_file_keeps_sunshine_from_starting(self):
+        (self.directory / "state.json").write_text("{")
+        with self.assertRaises(Failed):
+            self.instance.prepare()
+
+
 class WaitReady(InstanceTest):
-    def test_waits_for_the_port_and_sets_the_password_once(self):
-        server = Sunshine(has_password=False, refuse_connections=2)
+    def test_waits_for_the_port_and_sends_nothing_but_the_question(self):
+        server = Sunshine(refuse_connections=2)
         self.api(server).wait_ready()
-        posts = [body for method, _, body, _ in server.requests if method == "POST"]
-        self.assertEqual([body["newPassword"] for body in posts], [self.instance.password])
+        self.assertEqual([method for method, *_ in server.requests], ["GET"])
+
+    def test_sunshine_without_credentials_is_not_given_any_over_the_network(self):
+        server = Sunshine(has_password=False)
+        with self.assertRaises(Failed):
+            self.api(server).wait_ready()
+        self.assertEqual([method for method, *_ in server.requests], ["GET"])
 
     def test_gives_up(self):
         with self.assertRaises(Failed):
@@ -137,10 +210,16 @@ class WaitReady(InstanceTest):
 
 
 class Pairing(InstanceTest):
+    def submit(self, server):
+        return self.api(server).submit_pin("1234", "desk")
+
+    def posts(self, server):
+        return [request for request in server.requests if request[0] == "POST"]
+
     def test_submits_the_pin_for_the_single_request_with_token_and_origin(self):
         server = Sunshine(pairings=[{"id": "ab" * 16}])
-        self.assertTrue(self.api(server).submit_pin("1234", "desk"))
-        method, path, body, headers = server.requests[-1]
+        self.assertIs(self.submit(server), True)
+        ((method, path, body, headers),) = self.posts(server)
         self.assertEqual((method, path), ("POST", "/api/pin"))
         self.assertEqual(body, {"pairing_id": "ab" * 16, "pin": "1234", "name": "desk"})
         self.assertEqual(headers["X-CSRF-Token"], "token")
@@ -148,13 +227,24 @@ class Pairing(InstanceTest):
 
     def test_nothing_is_sent_without_a_request(self):
         server = Sunshine()
-        self.assertFalse(self.api(server).submit_pin("1234", "desk"))
+        self.assertIsNone(self.submit(server))
         self.assertEqual([method for method, *_ in server.requests], ["GET"])
 
-    def test_two_requests_are_refused(self):
+    def test_two_requests_get_no_pin(self):
         server = Sunshine(pairings=[{"id": "a"}, {"id": "b"}])
-        with self.assertRaises(Failed):
-            self.api(server).submit_pin("1234", "desk")
+        self.assertIs(self.submit(server), False)
+        self.assertEqual(self.posts(server), [])
+
+    def test_a_delivery_that_fails_in_any_way_is_not_nothing_pending(self):
+        for case, server in (
+            ("refused", Sunshine(pairings=[{"id": "a"}], paired=False)),
+            ("error", Sunshine(pairings=[{"id": "a"}], paired=None)),
+            ("somebody else too", Sunshine(pairings=[{"id": "a"}], clients=2)),
+            ("nobody", Sunshine(pairings=[{"id": "a"}], clients=0)),
+        ):
+            with self.subTest(case):
+                self.assertIs(self.submit(server), False)
+                self.assertTrue((self.directory / "unconfirmed").exists())
 
     def test_unpair(self):
         server = Sunshine()
@@ -170,6 +260,24 @@ class Stop(unittest.TestCase):
         stop(process)
         process.terminate.assert_called_once()
         process.kill.assert_called_once()
+
+
+class Stopping(unittest.TestCase):
+    def test_every_process_is_told_before_any_is_waited_for(self):
+        calls = mock.Mock()
+        first, second = calls.first, calls.second
+        first.poll.return_value = second.poll.return_value = None
+
+        stop(first, second)
+
+        names = [name for name, *_ in calls.mock_calls if not name.endswith("poll")]
+        self.assertEqual(names, ["first.terminate", "second.terminate", "first.wait", "second.wait"])
+
+
+class WithoutScreen(unittest.TestCase):
+    def test_only_the_display_variables_are_removed(self):
+        env = {"DISPLAY": ":0", "WAYLAND_DISPLAY": "w", "XDG_RUNTIME_DIR": "/r"}
+        self.assertEqual(without_screen(env), {"XDG_RUNTIME_DIR": "/r"})
 
 
 class Version(unittest.TestCase):

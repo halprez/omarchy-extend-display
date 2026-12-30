@@ -68,6 +68,14 @@ def record_end(store, key, code=None):
             record["error"] = record.get("error") or (code and error_of(code))
 
 
+def _try_record_end(store, key, code):
+    """A record that cannot be written never stops what comes after."""
+    try:
+        record_end(store, key, code)
+    except OSError:
+        log.exception("the end of the connection could not be written down")
+
+
 def read_offer(host, *, popen=subprocess.Popen, timeout=OFFER_TIMEOUT):
     """The lender's `offer`, over a session that only says hello and closes."""
     session = secrets.token_hex(16)
@@ -105,7 +113,7 @@ def read_offer(host, *, popen=subprocess.Popen, timeout=OFFER_TIMEOUT):
     finally:
         timer.cancel()
         _end(process)
-    raise Rejected("reply_timeout" if expired.is_set() else "link_lost")
+    raise Rejected("reply_timeout" if expired.is_set() else "unreachable")
 
 
 def _end(process):
@@ -184,8 +192,11 @@ def main(argv):
     )
     if role == "cleanup":
         # First the record: whatever happens next, the connection is over.
-        record_end(store, key, "internal")
-        Screens(store).cleanup(key)
+        _try_record_end(store, key, "internal")
+        try:
+            Screens(store).cleanup(key)
+        except OSError:  # every step has run; only the record of it could not be saved
+            log.exception("the cleanup could not be written down")
         store.forget(key)
         return
     inbox = queue.SimpleQueue()  # safe to feed from a signal handler
@@ -195,7 +206,7 @@ def main(argv):
         run(key, store, inbox)
     except Exception as error:
         log.exception("the supervisor failed")
-        record_end(store, key, error.code if isinstance(error, Rejected) else "internal")
+        _try_record_end(store, key, error.code if isinstance(error, Rejected) else "internal")
 
 
 if __name__ == "__main__":
