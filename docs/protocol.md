@@ -132,6 +132,7 @@ Also present:
 |---|---|
 | `use.hosts[]` | SSH destinations offered as servers, as plain strings |
 | `lend.request` | `null`, or `{id, name}`: a computer asking to pair, waiting for an answer here |
+| `lend.known[]` | `{id, name}` of every computer accepted here before; it is not asked about again |
 
 ## Commands
 
@@ -143,12 +144,13 @@ with 1 and print one error code to standard error. The panel then reads `status 
 | `status --json` | The object above; never waits for the other computer |
 | `server HOST` | Choose the lender and read its offer |
 | `refresh` | Read the offer of the chosen lender again |
-| `use MONITOR KEY VALUE` | `selected` (`yes`, `no`), `side`, `order`, `resolution` (`1920x1080`), `rotation`, `scale`, `fps`; the value `default` drops a choice |
+| `use MONITOR KEY VALUE` | Fails with `locked` for a setting the lender fixed. Keys: `selected` (`yes`, `no`), `side`, `order`, `resolution` (`1920x1080`), `rotation`, `scale`, `fps`; the value `default` drops a choice |
 | `connect`, `disconnect`, `toggle` | Start or end the connection; they return at once, progress is in `status` |
 | `lend MONITOR KEY VALUE` | `lent`, `allow_changes` (`yes`, `no`), or a default: `resolution`, `rotation`, `scale`, `fps` |
 | `answer ID yes`, `answer ID no` | Reply to `lend.request` |
 | `reclaim MONITOR` | Take a lent monitor back |
-| `forget` | Unpair from the chosen lender |
+| `forget` | Unpair from the chosen lender, disconnecting first; the next connection asks there again |
+| `revoke ID` | Lender: forget a computer of `lend.known`, taking back what it uses; its next connection asks here again |
 | `serve` | Lender's end of the control channel; only SSH runs it |
 
 ### Borrower with two displays connected
