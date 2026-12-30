@@ -121,6 +121,20 @@ class Prepare(InstanceTest):
         for key in ("file_state", "credentials_file", "file_apps", "pkey", "cert", "log_path"):
             self.assertTrue(Path(config[key]).is_relative_to(self.directory), key)
 
+    def test_every_kind_of_input_is_stated(self):
+        for control, expected in ((True, "enabled"), (False, "disabled")):
+            with self.subTest(control=control):
+                Instance(
+                    self.directory, name="desk", output="XD-1", port=48089, control=control
+                ).prepare()
+                config = dict(
+                    line.split(" = ", 1) for line in self.read("sunshine.conf").splitlines()
+                )
+                self.assertEqual(
+                    (config["keyboard"], config["mouse"], config["controller"]),
+                    (expected, expected, "disabled"),
+                )
+
     def test_argv_holds_no_secret(self):
         self.assertEqual(
             self.instance.argv(), ["sunshine", str(self.directory / "sunshine.conf")]

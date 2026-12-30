@@ -20,6 +20,7 @@ from .screens import Display
 CONNECTION = "connection"
 HEARTBEAT = 2
 _PIN_RETRY = 1
+_PORT_PATIENCE = 5  # seconds a UDP socket has to leave a screen's port
 
 log = logging.getLogger(__name__)
 
@@ -102,6 +103,7 @@ class Connection:
         self._offered = False
         self._next_beat = 0
         self._streams = []
+        self._port_deadline = 0
         self._expected = {}  # monitor id -> wire settings asked for
         self._granted = {}  # monitor id -> wire settings
         self._showing = False
@@ -222,16 +224,25 @@ class Connection:
 
     def _do_diagnose(self):
         if not self.state.monitors:
-            raise Rejected("invalid_value", field="monitors")
+            raise Rejected("no_monitors")
         self._check_version()
         self._greeted = True
         forgot = {"forgotten": True} if self._borrower.has_forgotten(self._host) else {}
         self._send("hello", name=local_name(), **forgot)
 
     def _do_pair(self):
+        self._port_deadline = self._clock() + _PORT_PATIENCE
+        self._open_streams()
+
+    def _open_streams(self):
+        """Start pairing, unless a port is worth a little more waiting; `tick` comes back."""
+        busy = self._busy()
+        waiting = self._clock() < self._port_deadline
+        if waiting and self._borrower.passing_collision(self._host, self.state.monitors, busy):
+            return
         outputs = [f"{state.OUTPUT_PREFIX}{n}" for n in range(1, len(self.state.monitors) + 1)]
         instances = self._borrower.instances(
-            self._host, self.state.monitors, self._busy(), outputs=outputs
+            self._host, self.state.monitors, busy, outputs=outputs
         )
         self._streams = [_Stream(m, i) for m, i in zip(self.state.monitors, instances)]
         # Their outputs do not exist yet, so they must not find a screen to capture.
@@ -316,6 +327,8 @@ class Connection:
             self._send("heartbeat", video=[])
 
     def _follow_streams(self):
+        if self.state.phase == "pairing" and not self._streams:
+            self._open_streams()
         running = [s for s in self._streams if s.process is not None]
         for stream in running:
             if stream.process.poll() is not None:

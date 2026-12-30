@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,8 @@ class CommandsTest(unittest.TestCase):
         self.desktop = Desktop()
         self.run_calls, self.sunshines, self.unpaired = [], [], []
         self.busy = set()
+        self.environments = []
+        self.while_waiting = lambda: None
         self.supervisor = None
         config = Path(directory.name, "ssh_config")
         config.write_text("Host desk\nHost *\n")
@@ -40,7 +43,7 @@ class CommandsTest(unittest.TestCase):
                 self.instance = instance
 
             def wait_ready(self):
-                pass
+                case.while_waiting()
 
             def unpair(self):
                 case.unpaired.append(self.instance.port)
@@ -48,6 +51,7 @@ class CommandsTest(unittest.TestCase):
         def popen(argv, **options):
             process = Process(argv, 1)
             self.sunshines.append(process)
+            self.environments.append(options["env"])
             return process
 
         self.commands = cli.Commands(
@@ -56,7 +60,7 @@ class CommandsTest(unittest.TestCase):
             lender=Lender(self.store, connect=lambda: ({}, Desk())),
             run=self.run_command,
             read_offer=lambda host: offer(link_speed=100),
-            environ={},
+            environ={"HOME": "/h", "DISPLAY": ":0", "WAYLAND_DISPLAY": "w"},
             ssh_config=config,
             which=lambda name: name,
             missing=lambda *, lending, **_: ["moonlight"] if lending else [],
@@ -160,10 +164,10 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(self.run_calls, [])
 
     def test_connect_needs_a_server_and_a_chosen_monitor(self):
-        self.assert_refused("invalid_value", self.commands.connect)
+        self.assert_refused("no_server", self.commands.connect)
         self.commands.server("desk")
 
-        self.assert_refused("invalid_value", self.commands.connect)
+        self.assert_refused("no_monitors", self.commands.connect)
         self.assertEqual(self.units(), [])
 
     def test_a_supervisor_that_died_shows_as_an_error(self):
@@ -226,12 +230,87 @@ class CommandsTest(unittest.TestCase):
         self.commands.server("desk")
         self.commands.borrower.firewall_ports("desk")
         before = self.commands.borrower.known("desk")
-        self.busy = {min(before.values())}
+        self.busy = {("tcp", min(before.values()))}
 
         self.commands.forget()
 
         self.assertNotIn(min(before.values()), self.unpaired)
         self.assertEqual(self.commands.borrower.known("desk"), before)
+
+    def paired(self):
+        """An identity per screen, with somebody paired; {state file: contents}."""
+        self.commands.server("desk")
+        self.commands.borrower.firewall_ports("desk")
+        files = {}
+        for key, port in self.commands.borrower.known("desk").items():
+            instance = self.commands.borrower.instance(key, port, "EXTD-1")
+            instance.prepare()
+            path = instance.directory / "state.json"
+            stored = json.loads(path.read_text())
+            stored["root"]["named_devices"] = [{"name": "desk"}]
+            path.write_text(json.dumps(stored))
+            files[path] = path.read_bytes()
+        return files
+
+    def test_forget_leaves_the_identity_in_the_state_file_as_it_was(self):
+        before = self.paired()
+
+        self.commands.forget()
+
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_forget_needs_no_graphical_session_and_shows_sunshine_no_screen(self):
+        self.paired()
+        self.commands._run = mock.Mock(side_effect=Failed("no Hyprland"))
+        self.commands.screens.reconcile = mock.Mock(side_effect=Rejected("no_graphical_session"))
+
+        self.commands.forget()
+
+        self.assertEqual(self.environments, [{"HOME": "/h"}] * 2)
+
+    def test_being_stopped_while_forgetting_leaves_no_sunshine(self):
+        self.paired()
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        ignore = lambda *_: None
+        signal.signal(signal.SIGTERM, ignore)
+        self.while_waiting = lambda: signal.raise_signal(signal.SIGTERM)
+
+        with self.assertRaises(SystemExit):
+            self.commands.forget()
+
+        self.assertEqual([p.poll() is None for p in self.sunshines], [False])
+        self.assertIs(signal.getsignal(signal.SIGTERM), ignore)
+
+    def failed_connection(self):
+        self.ready()
+        record = {"key": "0" * 16, "host": "desk", "phase": "idle"}
+        self.store.save(CONNECTION, record | {"error": error_of("show_timeout")})
+
+    def test_the_last_error_goes_when_another_computer_is_chosen(self):
+        self.failed_connection()
+        self.commands.server("desk")
+        self.assertIsNotNone(self.commands.status()["use"]["error"])
+
+        self.commands.server("tower")
+
+        self.assertIsNone(self.commands.status()["use"]["error"])
+
+    def test_the_last_error_goes_when_forgetting(self):
+        self.failed_connection()
+
+        self.commands.forget()
+
+        self.assertIsNone(self.commands.status()["use"]["error"])
+
+    def test_input_is_on_until_turned_off(self):
+        self.assertIs(self.commands.status()["use"]["input"], True)
+
+        self.commands.input("no")
+        self.assertIs(self.commands.status()["use"]["input"], False)
+        self.commands.input("yes")
+
+        self.assertIs(self.commands.status()["use"]["input"], True)
+        self.assert_refused("invalid_value", self.commands.input, "maybe")
 
 
 class CommandLineTest(unittest.TestCase):
@@ -249,6 +328,8 @@ class CommandLineTest(unittest.TestCase):
 
     def test_success_prints_nothing_but_the_status(self):
         self.assertEqual(self.main("use", "m", "fps", "60"), (0, "", ""))
+        self.assertEqual(self.main("input", "no"), (0, "", ""))
+        self.app.input.assert_called_once_with("no")
         self.app.use.assert_called_once_with("m", "fps", "60")
         code, out, _ = self.main("status", "--json")
         self.assertEqual((code, json.loads(out)), (0, {"v": 1}))

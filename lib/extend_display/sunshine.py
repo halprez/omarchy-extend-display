@@ -74,7 +74,7 @@ def stop(*processes):
 
 
 class Instance:
-    def __init__(self, directory, *, name, output, port):
+    def __init__(self, directory, *, name, output, port, control=True):
         self.directory = Path(directory)
         if not _NAME.fullmatch(name) or not _OUTPUT.fullmatch(output):
             raise ValueError("not a Sunshine or output name")
@@ -85,6 +85,7 @@ class Instance:
         self.name = name
         self.output = output
         self.port = port
+        self.control = control  # whether the other computer's keyboard and mouse act here
 
     @property
     def web_port(self):
@@ -153,6 +154,7 @@ class Instance:
 
     def _config(self):
         state = self.directory / "state.json"
+        control = "enabled" if self.control else "disabled"
         options = {
             "sunshine_name": self.name,
             "port": self.port,
@@ -164,6 +166,11 @@ class Instance:
             "pkey": self.directory / "credentials" / "key.pem",
             "cert": self.certificate,
             "log_path": self.directory / "sunshine.log",
+            # All three are on unless said otherwise. `keyboard` also stops the
+            # shortcut that changes the captured screen; it has no switch of its own.
+            "keyboard": control,
+            "mouse": control,
+            "controller": "disabled",
             "stream_audio": "disabled",
             "system_tray": "disabled",
             "origin_web_ui_allowed": "pc",

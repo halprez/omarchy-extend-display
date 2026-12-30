@@ -9,16 +9,21 @@ class Allocation(unittest.TestCase):
         self.assertEqual([p.base for p in allocate(3, set())], [48089, 48189, 48289])
 
     def test_a_base_with_any_busy_port_is_skipped(self):
-        for port in Ports(48089).all:
+        for port in Ports(48089).used:
             with self.subTest(port):
                 self.assertEqual(allocate(1, {port})[0].base, 48189)
 
     def test_unrelated_busy_port_changes_nothing(self):
-        self.assertEqual(allocate(1, {48102})[0].base, 48089)
+        self.assertEqual(allocate(1, {("udp", 48102)})[0].base, 48089)
+
+    def test_a_port_busy_in_the_protocol_sunshine_does_not_use_there_is_free(self):
+        busy = {("udp", 48110), ("udp", 48090), ("tcp", 48099)}
+
+        self.assertEqual(allocate(1, busy)[0].base, 48089)
 
     def test_no_free_base(self):
         with self.assertRaises(Rejected) as caught:
-            allocate(1, set(range(65536)))
+            allocate(1, {(kind, p) for kind in ("tcp", "udp") for p in range(65536)})
         self.assertEqual(caught.exception.code, "no_free_ports")
 
 
@@ -32,6 +37,7 @@ class PortList(unittest.TestCase):
     def test_web_ui_is_never_opened(self):
         ports = Ports(48089)
         self.assertNotIn(ports.web_ui, ports.tcp_open + ports.udp_open)
+        self.assertIn(("tcp", ports.web_ui), ports.used)
 
 
 if __name__ == "__main__":

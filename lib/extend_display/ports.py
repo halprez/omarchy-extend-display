@@ -35,19 +35,21 @@ class Ports:
         return self.base + _WEB_UI
 
     @property
-    def all(self):
-        return (*self.tcp_open, self.web_ui, *self.udp_open)
+    def used(self):
+        """Every (protocol, port) Sunshine binds."""
+        tcp = (*self.tcp_open, self.web_ui)
+        return frozenset([("tcp", p) for p in tcp] + [("udp", p) for p in self.udp_open])
 
 
 def allocate(count, busy):
-    """Ports for `count` displays, skipping every base with any port in `busy`."""
+    """Ports for `count` displays, skipping every base that needs a (protocol, port) in `busy`."""
     allocated = []
     base = FIRST_BASE
     while len(allocated) < count:
         if base + _RTSP > 65535:
             raise Rejected("no_free_ports")
         ports = Ports(base)
-        if busy.isdisjoint(ports.all):
+        if busy.isdisjoint(ports.used):
             allocated.append(ports)
         base += STEP
     return tuple(allocated)

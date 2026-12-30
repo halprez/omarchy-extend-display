@@ -9,6 +9,9 @@ SCALES = (1, 1.25, 1.5, 2)
 BASE_FPS = (30, 60)
 MIN_RESOLUTION = (640, 480)
 MAX_RESOLUTION = (3840, 2160)
+# What a lender's monitor may declare: 8K, and faster than any screen on sale.
+MAX_MODE = (7680, 4320)
+MAX_REFRESH = 600
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,11 @@ def validate(settings, monitor):
     for field, is_valid in checks.items():
         if not is_valid:
             raise Rejected("invalid_value", field=field)
+
+
+def is_lendable(width, height, refresh):
+    """Whether a mode of another computer's monitor is one we would ever create."""
+    return width <= MAX_MODE[0] and height <= MAX_MODE[1] and round(refresh) <= MAX_REFRESH
 
 
 def allowed_fps(monitor):

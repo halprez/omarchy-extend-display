@@ -132,7 +132,7 @@ class ConnectionTest(Case):
 
         record = {"key": MINE, "host": "desk", "phase": "diagnosing", "error": None}
         self.mine.store.save(CONNECTION, record)
-        options = {"check_version": lambda: None, **changes}
+        options = {"check_version": lambda: None, "busy": set, **changes}
         return Connection(
             MINE,
             "desk",
@@ -144,7 +144,6 @@ class ConnectionTest(Case):
             popen=popen,
             api=Api,
             background=Now,
-            busy=set,
             **options,
         )
 
@@ -221,6 +220,33 @@ class ConnectionTest(Case):
         self.assertEqual(self.desktop.on("0xa"), "eDP-1")
         self.assertTrue(self.lending.done)
         self.assertEqual(self.sent[-1]["type"], "close")
+
+    def port_of(self, monitor):
+        return self.mine.instances("desk", [monitor], set(), outputs=["EXTD-1"])[0].port
+
+    def test_a_passing_udp_socket_does_not_move_the_port(self):
+        self.connection(WIDE_ID)
+        port = self.port_of(WIDE_ID)
+        busy = {("udp", port + 9)}
+
+        connection = self.connect(WIDE_ID, seconds=3, busy=lambda: busy)
+        self.assertEqual(self.kinds(), ["hello", "preferences"])
+        self.assertIn("heartbeat", [m["type"] for m in self.sent])
+        busy.clear()
+        self.run_for(connection, 8)
+
+        self.assertEqual(self.record()["phase"], "active")
+        self.assertEqual(self.port_of(WIDE_ID), port)
+
+    def test_a_udp_socket_that_stays_gets_the_screen_another_port(self):
+        self.connection(WIDE_ID)
+        port = self.port_of(WIDE_ID)
+
+        with self.assertLogs("extend_display.borrower", "WARNING"):
+            self.connect(WIDE_ID, seconds=12, busy=lambda: {("udp", port + 9)})
+
+        self.assertEqual(self.record()["phase"], "active")
+        self.assertNotEqual(self.port_of(WIDE_ID), port)
 
     def test_nothing_is_created_when_nobody_accepts(self):
         self.accepted = None

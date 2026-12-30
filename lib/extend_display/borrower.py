@@ -79,6 +79,42 @@ def changed(offered, choices, key, text):
     return {**choices, key: value}
 
 
+def reordered(offered, choices, monitor, position):
+    """`choices` of a lender once `monitor` is put at `position` among its screens.
+
+    Chosen screens go first, as they are drawn. Without a position, every screen
+    goes back to the order of the offer.
+    """
+    ids = [entry["monitor"] for entry in offered]
+    mine = {key: dict(choices.get(key, {})) for key in ids}
+    if position is None:
+        for chosen in mine.values():
+            chosen.pop("order", None)
+    else:
+        ranked = sorted(
+            ids,
+            key=lambda key: (
+                mine[key].get("selected") is not True,
+                mine[key].get("order", ids.index(key)),
+                ids.index(key),
+            ),
+        )
+        ranked.remove(monitor)
+        ranked.insert(position, monitor)
+        for order, key in enumerate(ranked):
+            mine[key]["order"] = order
+    return {**choices, **mine}
+
+
+def within_limits(offered):
+    """The offered monitors without what is too big or too fast to be created here."""
+    return [
+        {**entry, "modes": [mode for mode in entry["modes"] if settings.is_lendable(*mode)]}
+        for entry in offered
+        if settings.is_lendable(*entry["settings"]["resolution"], entry["settings"]["fps"])
+    ]
+
+
 def selected(offered, choices):
     """Ids of the chosen monitors, nearest to the own screen first."""
     chosen = [
@@ -100,28 +136,37 @@ def assign_port(entry, others, busy):
 
     Ports that any identity has ever had are never given to another one.
     """
-    if entry.get("port") and busy.isdisjoint(ports.Ports(entry["port"]).all):
+    if entry.get("port") and busy.isdisjoint(ports.Ports(entry["port"]).used):
         return entry
     taken = set(busy)
     for other in (*others, entry):
         for base in (other.get("port"), *other.get("retired", ())):
             if base:
-                taken.update(ports.Ports(base).all)
+                taken.update(ports.Ports(base).used)
     retired = [*entry.get("retired", ()), *([entry["port"]] if entry.get("port") else ())]
     return {**entry, "port": ports.allocate(1, taken)[0].base, "retired": retired}
 
 
+def passing_collision(entry, busy):
+    """Whether only UDP sockets are on the instance's port: they tend to go soon."""
+    if not entry.get("port"):
+        return False
+    taken = busy & ports.Ports(entry["port"]).used
+    return bool(taken) and all(kind == "udp" for kind, _ in taken)
+
+
 def busy_ports(proc=Path("/proc")):
-    """Local ports with a TCP listener or a UDP socket."""
+    """(protocol, port) of every local TCP listener and UDP socket."""
     busy = set()
     for table in ("tcp", "tcp6", "udp", "udp6"):
+        kind = table[:3]
         try:
             lines = (proc / "net" / table).read_text().splitlines()[1:]
         except OSError:
             continue
         for fields in map(str.split, lines):
-            if table.startswith("udp") or fields[3] == _LISTENING:
-                busy.add(int(fields[1].rsplit(":", 1)[1], 16))
+            if kind == "udp" or fields[3] == _LISTENING:
+                busy.add((kind, int(fields[1].rsplit(":", 1)[1], 16)))
     return busy
 
 
@@ -132,6 +177,15 @@ class Borrower:
     @property
     def host(self):
         return self.store.load(USE).get("host")
+
+    @property
+    def input(self):
+        """Whether the lender's keyboard and mouse may control this computer."""
+        return self.store.load(USE).get("input", True)
+
+    def set_input(self, allowed):
+        with self.store.update(USE) as use:
+            use["input"] = allowed
 
     def offer(self, host):
         """The last offer read from `host`: name, monitors and maybe link_speed."""
@@ -156,6 +210,7 @@ class Borrower:
 
     def save_offer(self, host, message):
         kept = {key: message[key] for key in ("name", "monitors", "link_speed") if key in message}
+        kept["monitors"] = within_limits(kept["monitors"])
         with self.store.update(USE) as use:
             use.setdefault("offers", {})[host] = kept
 
@@ -167,6 +222,9 @@ class Borrower:
         with self.store.update(USE) as use:
             mine = use.setdefault("choices", {}).setdefault(host, {})
             mine[monitor] = changed(offered[monitor], mine.get(monitor, {}), key, text)
+            if key == "order":
+                position = mine[monitor].get("order")
+                mine.update(reordered(list(offered.values()), mine, monitor, position))
 
     def selected(self, host):
         return selected(self.offer(host)["monitors"], self.choices(host))
@@ -184,6 +242,14 @@ class Borrower:
             }
             for key in monitors
         ]
+
+    def passing_collision(self, host, monitors, busy):
+        """Whether the port of one of these monitors is worth waiting for."""
+        entries = self.store.load(INSTANCES)
+        return any(
+            passing_collision(entries.get(protocol.opaque_id(host, monitor), {}), busy)
+            for monitor in monitors
+        )
 
     def instances(self, host, monitors, busy, *, outputs):
         """The Sunshine instance of each monitor, with its stable identity and port."""
@@ -211,6 +277,7 @@ class Borrower:
             name=f"extend-display-{key[:8]}",
             output=output,
             port=port,
+            control=self.input,
         )
 
     def known(self, host):

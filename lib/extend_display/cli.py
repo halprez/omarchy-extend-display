@@ -9,10 +9,11 @@ import logging
 import os
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from . import (
@@ -89,6 +90,7 @@ class Commands:
                 "phase": phase,
                 **self._borrowing(phase),
                 "error": error,
+                "input": self.borrower.input,
             },
             "lend": lend,
             "setup": {"missing": self._missing(lending=lending, store=self.store, which=self._which)},
@@ -98,7 +100,10 @@ class Commands:
         with self._exclusive():
             if self._alive() and host != self.store.load(connection.CONNECTION)["host"]:
                 raise Rejected("invalid_value", field="destination")
+            changed = host != self.borrower.host
             self.borrower.choose_host(host)
+            if changed:
+                self._clear_error()
             self._refresh(host)
 
     def refresh(self):
@@ -107,6 +112,11 @@ class Commands:
 
     def use(self, monitor, key, value):
         self.borrower.choose(monitor, key, value)
+
+    def input(self, reply):
+        if reply not in ("yes", "no"):
+            raise Rejected("invalid_value", field="input")
+        self.borrower.set_input(reply == "yes")
 
     def connect(self):
         with self._exclusive():
@@ -126,19 +136,24 @@ class Commands:
             host = self._host()
             if self._alive():
                 self._disconnect(wait=True)
+            self._clear_error()
             # Before unpairing: whatever fails next, the lender has to ask again.
             self.borrower.remember_forgotten(host)
-            self.screens.reconcile()
+            # Without a graphical session it waits for the next connect or disconnect.
+            with suppress(Rejected, desktop.Failed):
+                self.screens.reconcile()
             known = self.borrower.known(host)
             if not known:
                 return
-            env = desktop.session_environment(self._environ, run=self._run)
+            env = sunshine.without_screen(self._environ)
             busy = self._busy()
-            for key, port in known.items():
-                if not busy.isdisjoint(ports.Ports(port).all):
-                    others = {p for base in known.values() for p in ports.Ports(base).all}
-                    port = ports.allocate(1, busy | others)[0].base  # only for this call
-                self._unpair(self.borrower.instance(key, port, state.OUTPUT_PREFIX + "1"), env)
+            with _unwinding_on_sigterm():
+                for key, port in known.items():
+                    if not busy.isdisjoint(ports.Ports(port).used):
+                        others = (ports.Ports(base).used for base in known.values())
+                        port = ports.allocate(1, busy.union(*others))[0].base  # only for this call
+                    instance = self.borrower.instance(key, port, state.OUTPUT_PREFIX + "1")
+                    self._unpair(instance, env)
 
     def lend(self, monitor, key, value):
         self.lender.lend(monitor, key, value)
@@ -159,9 +174,14 @@ class Commands:
         with self.store.update(_COMMANDS):
             yield
 
+    def _clear_error(self):
+        """Forget how the last connection ended; a live one keeps its record."""
+        if not self._alive():
+            self.store.save(connection.CONNECTION, {})
+
     def _host(self):
         if not self.borrower.host:
-            raise Rejected("invalid_value", field="destination")
+            raise Rejected("no_server")
         return self.borrower.host
 
     def _refresh(self, host):
@@ -180,7 +200,7 @@ class Commands:
         self.screens.reconcile()
         host = self._host()
         if not self.borrower.selected(host):
-            raise Rejected("invalid_value", field="monitors")
+            raise Rejected("no_monitors")
         key = secrets.token_hex(8)
         record = {"key": key, "host": host, "phase": "diagnosing", "error": None}
         self.store.save(connection.CONNECTION, {**record, "started": self._clock()})
@@ -282,12 +302,28 @@ class Commands:
         return shown
 
 
+@contextmanager
+def _unwinding_on_sigterm():
+    """Being told to stop runs the `finally` blocks, so no child is left behind."""
+
+    def stop(number, _frame):
+        signal.signal(number, signal.SIG_IGN)  # a second one must not cut that short
+        raise SystemExit(128 + number)
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 # command -> number of arguments
 _ARGUMENTS = {
     "status": 1,
     "server": 1,
     "refresh": 0,
     "use": 3,
+    "input": 1,
     "connect": 0,
     "disconnect": 0,
     "toggle": 0,

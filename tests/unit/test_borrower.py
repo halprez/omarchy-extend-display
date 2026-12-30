@@ -12,8 +12,11 @@ from extend_display.borrower import (
     effective,
     fps_options,
     hosts_in,
+    passing_collision,
+    reordered,
     selected,
     slow_link,
+    within_limits,
 )
 from extend_display.state import Store
 
@@ -111,6 +114,69 @@ class ChoicesTest(unittest.TestCase):
         self.assertEqual(selected(monitors, both), [TALL_ID, WIDE_ID])
 
 
+class OrderTest(unittest.TestCase):
+    OFFERED = [offered("a"), offered("b"), offered("c")]
+
+    def order(self, choices, monitor, position):
+        return selected(self.OFFERED, reordered(self.OFFERED, choices, monitor, position))
+
+    def test_one_change_puts_the_screen_there_and_moves_the_others(self):
+        both = {"a": {"selected": True}, "c": {"selected": True}}
+        for monitor, position, expected in (
+            ("c", 0, ["c", "a"]),
+            ("a", 1, ["c", "a"]),
+            ("a", 0, ["a", "c"]),
+            ("c", 9, ["a", "c"]),
+        ):
+            with self.subTest(monitor=monitor, position=position):
+                self.assertEqual(self.order(both, monitor, position), expected)
+
+    def test_no_two_screens_keep_the_same_place(self):
+        choices = reordered(self.OFFERED, {"c": {"selected": True, "side": "left"}}, "c", 0)
+
+        self.assertEqual({key: value["order"] for key, value in choices.items()},
+                         {"c": 0, "a": 1, "b": 2})
+        self.assertEqual(choices["c"]["side"], "left")
+
+    def test_without_a_position_the_offered_order_returns(self):
+        choices = {"a": {"order": 1, "selected": True}, "c": {"order": 0, "selected": True}}
+
+        self.assertEqual(self.order(choices, "c", None), ["a", "c"])
+
+
+class LimitsTest(unittest.TestCase):
+    def monitor(self, resolution=(1920, 1080), fps=60, modes=()):
+        entry = offered()
+        entry["settings"] |= {"resolution": list(resolution), "fps": fps}
+        entry["modes"] = [list(mode) for mode in modes]
+        return entry
+
+    def test_large_honest_monitors_are_kept(self):
+        for width, height, refresh in (
+            (5120, 1440, 240.0),
+            (7680, 4320, 60.0),
+            (2160, 3840, 60.0),
+            (1920, 1080, 540.0),
+        ):
+            with self.subTest(width=width, height=height, refresh=refresh):
+                entry = self.monitor((width, height), modes=[(width, height, refresh)])
+
+                self.assertEqual(within_limits([entry]), [entry])
+
+    def test_modes_that_are_too_big_or_too_fast_are_left_out(self):
+        fine = [1920, 1080, 60.0]
+        entry = self.monitor(
+            modes=[fine, (16384, 16384, 60.0), (7681, 1, 60.0), (1, 4321, 60.0), (1920, 1080, 1000)]
+        )
+
+        self.assertEqual(within_limits([entry])[0]["modes"], [fine])
+
+    def test_a_monitor_in_such_a_mode_is_left_out_and_the_others_stay(self):
+        fine = self.monitor()
+        for hostile in (self.monitor((16384, 16384)), self.monitor(fps=1000)):
+            self.assertEqual(within_limits([hostile, fine]), [fine])
+
+
 class LinkAndPortTest(unittest.TestCase):
     def test_the_slower_known_card_decides(self):
         for speeds, slow in (
@@ -132,15 +198,28 @@ class LinkAndPortTest(unittest.TestCase):
     def test_a_new_identity_skips_busy_ports_and_those_of_others(self):
         others = [{"port": 48089}, {"port": 48389, "retired": [48189]}]
 
-        entry = assign_port({}, others, {48289 + 1})
+        entry = assign_port({}, others, {("tcp", 48289 + 1)})
 
         self.assertEqual(entry["port"], 48489)
 
     def test_a_busy_port_is_replaced_and_never_given_to_another(self):
-        moved = assign_port({"port": 48089}, [], {48089})
+        moved = assign_port({"port": 48089}, [], {("tcp", 48089)})
 
         self.assertEqual((moved["port"], moved["retired"]), (48189, [48089]))
         self.assertEqual(assign_port({}, [moved], set())["port"], 48289)
+
+    def test_only_udp_on_a_port_sunshine_uses_is_worth_waiting_for(self):
+        entry = {"port": 48089}
+        for busy, passing in (
+            (set(), False),
+            ({("udp", 48098)}, True),
+            ({("udp", 48110)}, False),
+            ({("tcp", 48089)}, False),
+            ({("udp", 48098), ("tcp", 48089)}, False),
+        ):
+            with self.subTest(busy=busy):
+                self.assertEqual(passing_collision(entry, busy), passing)
+        self.assertFalse(passing_collision({}, {("udp", 48098)}))
 
     def test_busy_ports_are_listeners_and_udp_sockets(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -154,7 +233,7 @@ class LinkAndPortTest(unittest.TestCase):
             )
             (net / "udp6").write_text(head + "   0: 0000:BBE2 0000:0000 07\n")
 
-            self.assertEqual(busy_ports(Path(directory)), {0xBBD9, 0xBBE2})
+            self.assertEqual(busy_ports(Path(directory)), {("tcp", 0xBBD9), ("udp", 0xBBE2)})
 
 
 class BorrowerTest(unittest.TestCase):
@@ -190,6 +269,29 @@ class BorrowerTest(unittest.TestCase):
         with self.assertRaises(Rejected):
             self.borrower.choose("0" * 16, "selected", "yes")
 
+    def test_the_order_of_one_screen_is_enough_to_swap_two(self):
+        self.borrower.choose(WIDE_ID, "selected", "yes")
+        self.borrower.choose(TALL_ID, "selected", "yes")
+
+        self.borrower.choose(TALL_ID, "order", "0")
+
+        self.assertEqual(self.borrower.selected("desk"), [TALL_ID, WIDE_ID])
+
+    def test_an_offer_is_kept_without_what_cannot_be_created_here(self):
+        huge = offered(TALL_ID, "Tall")
+        huge["settings"] |= {"resolution": [16384, 16384]}
+
+        self.borrower.save_offer("desk", offer(offered(), huge))
+
+        self.assertEqual([m["monitor"] for m in self.borrower.offer("desk")["monitors"]], [WIDE_ID])
+
+    def test_control_is_on_until_turned_off_and_reaches_sunshine(self):
+        self.assertTrue(self.ports("desk", WIDE_ID).control)
+
+        self.borrower.set_input(False)
+
+        self.assertFalse(self.ports("desk", WIDE_ID).control)
+
     def test_identity_and_port_stay_together(self):
         first = self.ports("desk", WIDE_ID)
         second = self.ports("desk", TALL_ID)
@@ -209,7 +311,7 @@ class BorrowerTest(unittest.TestCase):
         old = self.ports("desk", WIDE_ID)
 
         with self.assertLogs("extend_display.borrower", "WARNING"):
-            new = self.ports("desk", WIDE_ID, {old.port})
+            new = self.ports("desk", WIDE_ID, {("tcp", old.port)})
 
         self.assertEqual(new.directory, old.directory)
         self.assertNotEqual(new.port, old.port)
