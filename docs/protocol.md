@@ -17,7 +17,7 @@ wire by `monitor`, an opaque id of 16 hex characters.
 | Type | From | Fields | Meaning |
 |---|---|---|---|
 | `hello` | borrower | `name` | Opens the session |
-| `offer` | lender | `name`, `monitors[]` | Shared monitors only; may be empty |
+| `offer` | lender | `name`, `monitors[]`, `link_speed` (optional) | Shared monitors only; may be empty. `link_speed` is the lender's wired card in Mb/s |
 | `preferences` | borrower | `monitors[]` of `monitor`, `choices` | Check choices before asking anyone to pair |
 | `accepted` | lender | `monitors[]` of `monitor`, `settings` | The choices are allowed; nothing is reserved yet |
 | `pair` | borrower | `monitor`, `port`, `pin` | Pair with the Sunshine instance on base `port` |
@@ -114,7 +114,7 @@ One object with three sections, always present.
 | `phase` | `idle`, `diagnosing`, `pairing`, `reserving`, `showing`, `active`, `cleaning` |
 | `server` | `{host, name}` or `null` |
 | `error` | `null`, or `{code, field, monitor, holder}` of the last failure |
-| `slow_link` | `true` when the link is 100 Mb/s or less |
+| `slow_link` | `true` when the wired card of either computer runs at 100 Mb/s or less |
 | `own[]` | `id`, `name`, `x`, `y`, `width`, `height` in logical pixels |
 | `monitors[]` | Offered monitors: `id`, `name`, `settings`, `allow_changes`, `modes`, `fps_options`, `selected`, `side` (`left`, `right`, `above`, `below`), `order` (0 is nearest to your own screen), `holder` |
 

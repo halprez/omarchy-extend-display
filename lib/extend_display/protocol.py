@@ -179,7 +179,10 @@ def _message(required=None, optional=None):
 
 _MESSAGES = {
     "hello": _message({"name": _text}),
-    "offer": _message({"name": _text, "monitors": _array(_offered, MAX_MONITORS)}),
+    "offer": _message(
+        {"name": _text, "monitors": _array(_offered, MAX_MONITORS)},
+        {"link_speed": _integer(1, 1_000_000)},
+    ),
     "preferences": _message({"monitors": _requests}),
     "accepted": _message(
         {"monitors": _array(_record({"monitor": _monitor, "settings": _settings}), MAX_MONITORS)}

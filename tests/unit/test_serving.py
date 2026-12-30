@@ -1,0 +1,304 @@
+import os
+
+from extend_display import Rejected, hypr, protocol
+from extend_display.lender import SESSIONS
+from extend_display.serving import Session
+
+from .lender_case import Case, Done, KEY, OTHER, Process, SESSION, TALL_ID, WIDE_ID
+
+
+class SessionTest(Case):
+    def setUp(self):
+        super().setUp()
+        self.lend(WIDE_ID, TALL_ID)
+        self.sent, self.processes, self.notified = [], [], []
+        self.paired = False
+        self.video = True
+        self.card_speed = None
+        self.session = self.start(KEY)
+
+    def start(self, key, sent=None):
+        sent = self.sent if sent is None else sent
+        case = self
+
+        class Video:
+            def __init__(self, pid):
+                pass
+
+            def arriving(self):
+                return case.video
+
+        def popen(argv, **options):
+            process = Process(argv, 1000 + len(self.processes))
+            self.processes.append(process)
+            return process
+
+        self.addCleanup(os.close, self.store.hold(key))
+        return Session(
+            key,
+            "192.0.2.7",
+            self.lender,
+            lambda message: sent.append(protocol.parse(protocol.encode(message))),
+            popen=popen,
+            video=Video,
+            is_paired=lambda address, port, env: self.paired,
+            background=Done,
+            notify=lambda argv, env: self.notified.append(argv),
+            card_speed=lambda: self.card_speed,
+        )
+
+    def say(self, kind, session=None, sid=SESSION, **fields):
+        (session or self.session).receive({"v": 1, "type": kind, "session": sid, **fields})
+
+    def hello(self):
+        self.say("hello", name="laptop")
+
+    def reserve(self, ident=WIDE_ID, **choices):
+        self.say("reserve", monitors=[{"monitor": ident, "choices": choices}])
+
+    def show(self, ident=WIDE_ID):
+        self.say("show", monitors=[{"monitor": ident, "port": 48089}])
+
+    def open_window(self, process):
+        self.desk.clients.append(
+            hypr.Window("0xa1", process.pid, "desk - Moonlight", 99, 1, False)
+        )
+
+    def connect(self, **choices):
+        self.hello()
+        self.reserve(**choices)
+        self.show()
+        self.open_window(self.processes[-1])
+        self.wait(1)
+        self.wait(1)
+
+    def wait(self, seconds):
+        self.clock.now += seconds
+        self.say("heartbeat", video=[])
+        self.session.tick()
+
+    def last(self, kind):
+        return next(m for m in reversed(self.sent) if m["type"] == kind)
+
+    def kinds(self):
+        return [m["type"] for m in self.sent]
+
+    def assert_ended(self, kind, code):
+        self.assertTrue(self.session.done)
+        self.assertEqual((self.sent[-1]["type"], self.sent[-1]["code"]), (kind, code))
+        self.assertEqual(self.store.load(SESSIONS), {})
+        self.assertTrue(all(p.poll() is not None for p in self.processes))
+
+    def test_the_offer_tells_the_card_speed_only_when_it_is_known(self):
+        self.hello()
+        self.assertNotIn("link_speed", self.sent[-1])
+        self.card_speed = 100
+        sent = []
+        self.say("hello", self.start(OTHER, sent), sid="b" * 32, name="other")
+        self.assertEqual(sent[-1]["link_speed"], 100)
+
+    def test_only_lent_monitors_are_offered(self):
+        self.lender.lend(TALL_ID, "lent", "no")
+
+        self.hello()
+
+        self.assertEqual([m["monitor"] for m in self.last("offer")["monitors"]], [WIDE_ID])
+
+    def test_a_locked_setting_is_refused(self):
+        self.lender.lend(WIDE_ID, "allow_changes", "no")
+        self.hello()
+
+        self.say("preferences", monitors=[{"monitor": WIDE_ID, "choices": {"fps": 30}}])
+
+        self.assert_ended("error", "locked")
+
+    def test_preferences_reserve_nothing(self):
+        self.hello()
+
+        self.say("preferences", monitors=[{"monitor": WIDE_ID, "choices": {"fps": 30}}])
+
+        self.assertEqual(self.last("accepted")["monitors"][0]["settings"]["fps"], 30)
+        self.assertEqual(self.lender.holders(), {})
+
+    def test_a_reserved_monitor_is_refused_to_another_computer(self):
+        self.hello()
+        self.reserve()
+        sent = []
+        second = self.start(OTHER, sent)
+        self.say("hello", second, "b" * 32, name="other")
+
+        self.say(
+            "reserve", second, "b" * 32, monitors=[{"monitor": WIDE_ID, "choices": {}}]
+        )
+
+        self.assertEqual((sent[-1]["code"], sent[-1]["holder"]), ("in_use", "laptop"))
+        self.assertEqual(self.lender.holders(), {WIDE_ID: "laptop"})
+        self.assertFalse(self.session.done)
+
+    def test_the_reservation_lasts_while_the_session_does(self):
+        self.hello()
+        self.reserve()
+
+        for _ in range(8):
+            self.wait(2)
+
+        self.assertEqual(self.lender.holders(), {WIDE_ID: "laptop"})
+
+    def test_pairing_waits_for_a_person_to_accept(self):
+        self.hello()
+        self.say("pair", monitor=WIDE_ID, port=48089, pin="1234")
+        self.session.tick()
+        self.session.tick()
+        request = self.lender.status()["request"]
+        self.assertEqual(request["name"], "laptop")
+        self.assertEqual(len(self.notified), 1)
+        self.assertEqual(self.processes, [])
+
+        self.lender.answer(request["id"], True)
+        self.session.tick()
+        self.assertEqual(self.processes[0].argv[:2], ["moonlight", "pair"])
+        self.paired = True
+        self.wait(2)
+
+        self.assertIn("paired", self.kinds())
+        self.assertIsNotNone(self.processes[0].poll())
+        self.assertIsNone(self.lender.status()["request"])
+
+    def test_an_already_paired_instance_asks_nobody(self):
+        self.paired = True
+        self.hello()
+
+        self.say("pair", monitor=WIDE_ID, port=48089, pin="1234")
+        self.session.tick()
+
+        self.assertIn("paired", self.kinds())
+        self.assertEqual((self.notified, self.processes), ([], []))
+
+    def test_a_refused_pairing_ends_the_session(self):
+        self.hello()
+        self.say("pair", monitor=WIDE_ID, port=48089, pin="1234")
+        self.session.tick()
+
+        self.lender.answer(self.lender.status()["request"]["id"], False)
+        self.session.tick()
+
+        self.assert_ended("error", "pair_rejected")
+
+    def test_an_unanswered_pairing_expires(self):
+        self.hello()
+        self.say("pair", monitor=WIDE_ID, port=48089, pin="1234")
+
+        for _ in range(31):
+            self.wait(2)
+
+        self.assert_ended("error", "pair_timeout")
+        self.assertEqual(self.processes, [])
+
+    def test_shown_once_the_window_is_placed_and_video_arrives(self):
+        self.video = False
+        self.connect()
+        self.assertNotIn("shown", self.kinds())
+        window = self.desk.clients[0]
+        self.assertEqual((window.monitor, window.fullscreen), (1, True))
+
+        self.video = True
+        self.wait(1)
+        self.wait(2)
+
+        self.assertIn("shown", self.kinds())
+        self.assertEqual(self.last("heartbeat")["video"], [WIDE_ID])
+        self.assertIn("192.0.2.7:48089", self.processes[0].argv)
+
+    def test_a_chosen_rotation_lasts_as_long_as_the_session(self):
+        self.connect(rotation=90)
+        self.assertEqual(self.desk.screens[0].transform, 1)
+        self.assertIn("1080x1920", self.processes[0].argv)
+
+        self.say("close")
+
+        self.assertEqual(self.desk.screens[0].transform, 0)
+        self.assertEqual(self.store.load(SESSIONS), {})
+        self.assertIsNotNone(self.processes[0].poll())
+
+    def test_no_stream_window_in_time(self):
+        self.hello()
+        self.reserve()
+        self.show()
+
+        for _ in range(8):
+            self.wait(2)
+
+        self.assert_ended("error", "show_timeout")
+
+    def test_moonlight_that_exits_before_showing(self):
+        self.hello()
+        self.reserve()
+        self.show()
+        self.processes[0].returncode = 1
+
+        self.session.tick()
+
+        self.assert_ended("error", "show_timeout")
+
+    def test_showing_what_was_not_reserved_is_refused(self):
+        self.hello()
+
+        self.show()
+
+        self.assert_ended("error", "not_lent")
+
+    def test_video_that_stops_ends_moonlight_and_the_session(self):
+        self.connect()
+        self.video = False
+
+        for _ in range(4):
+            self.wait(2)
+        self.assertFalse(self.session.done)
+        self.wait(4)
+
+        self.assert_ended("close", "video_lost")
+
+    def test_silence_ends_the_session(self):
+        self.connect(rotation=90)
+        self.clock.now += 11
+
+        self.session.tick()
+
+        self.assert_ended("close", "link_lost")
+        self.assertEqual(self.desk.screens[0].transform, 0)
+
+    def test_end_of_input_cleans_up_in_silence(self):
+        self.connect()
+        sent = len(self.sent)
+
+        self.session.receive(None)
+
+        self.assertEqual(len(self.sent), sent)
+        self.assertEqual(self.store.load(SESSIONS), {})
+        self.assertIsNotNone(self.processes[0].poll())
+
+    def test_reclaiming_takes_back_one_monitor(self):
+        self.connect(rotation=90)
+
+        self.lender.reclaim(WIDE_ID)
+        self.session.tick()
+
+        self.assertEqual(self.last("reclaim")["monitor"], WIDE_ID)
+        self.assertIsNotNone(self.processes[0].poll())
+        self.assertEqual(self.desk.screens[0].transform, 0)
+        self.assertEqual(self.lender.holders(), {})
+        self.assertFalse(self.session.done)
+
+    def test_a_bad_message_ends_the_session(self):
+        self.hello()
+
+        self.session.receive(Rejected("bad_message"))
+
+        self.assert_ended("error", "bad_message")
+
+    def test_another_session_id_is_refused(self):
+        self.hello()
+
+        self.say("heartbeat", sid="b" * 32, video=[])
+
+        self.assert_ended("error", "bad_message")
