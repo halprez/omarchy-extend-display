@@ -11,7 +11,10 @@ var MISSING = ["sunshine", "moonlight", "plugin", "ssh", "firewall"]
 var ERRORS = ["bad_message", "bad_version", "internal", "no_graphical_session", "not_lent",
               "in_use", "locked", "invalid_value", "no_free_ports", "pair_rejected",
               "pair_timeout", "reply_timeout", "show_timeout", "link_lost", "video_lost",
-              "reclaimed"]
+              "reclaimed", "monitor_gone", "no_moonlight", "unreachable", "no_server", "no_monitors",
+              "request_expired"]
+// Failures that Prepare may fix.
+var PREPARABLE = ["unreachable", "bad_version", "no_moonlight"]
 var FIELDS = ["resolution", "rotation", "scale", "fps"]
 
 // Names come from other computers; some Omarchy components pick their own text format.
@@ -31,6 +34,49 @@ function list(value, limit) {
 function errorCode(raw) {
   var code = String(raw || "").trim().split("\n").pop()
   return ERRORS.indexOf(code) >= 0 ? code : "internal"
+}
+
+function errorText(strings, error) {
+  var field = strings.t("field." + (error.field || "any"))
+  var holder = error.holder || strings.t("error.someone")
+  return strings.t("error." + error.code)
+    .replace("{field}", function() { return field })
+    .replace("{holder}", function() { return holder })
+}
+
+// The bar tooltip does not wrap on its own.
+function wrap(value, width) {
+  return value.split(" ").reduce(function(lines, word) {
+    var last = lines[lines.length - 1]
+    if (last !== "" && last.length + word.length >= width) lines.push(word)
+    else lines[lines.length - 1] = last === "" ? word : last + " " + word
+    return lines
+  }, [""]).join("\n")
+}
+
+// "1600x900" for a size typed within the limits of the contract, else "".
+function parseResolution(value) {
+  var match = /^\s*(\d+)\s*[x\u00d7*]\s*(\d+)\s*$/i.exec(value)
+  if (!match) return ""
+  var width = Number(match[1]), height = Number(match[2])
+  var fits = width >= 640 && width <= 3840 && height >= 480 && height <= 2160
+  return fits ? width + "x" + height : ""
+}
+
+// Chosen screens first, nearest to your own first; a screen's number is its
+// place here, in the list and in the drawing.
+function ranked(monitors) {
+  return monitors.map(function(m, i) { return { m: m, i: i } })
+    .sort(function(a, b) { return (b.m.selected - a.m.selected) || (a.m.order - b.m.order) || (a.i - b.i) })
+    .map(function(entry) { return entry.m })
+}
+
+function reorder(monitors, id, position) {
+  var all = ranked(monitors)
+  var from = all.map(function(m) { return m.id }).indexOf(id)
+  if (from < 0) return
+  all.splice(position, 0, all.splice(from, 1)[0])
+  all.forEach(function(m, i) { m.order = i })
 }
 
 function monitor(raw) {
@@ -81,6 +127,7 @@ function normalize(raw) {
         monitor: text(error.monitor),
         holder: text(error.holder)
       } : null,
+      input: use.input !== false,
       slow_link: use.slow_link === true,
       own: list(use.own).map(function(o) {
         return { id: text(o.id), name: text(o.name), x: Number(o.x) || 0, y: Number(o.y) || 0,
@@ -154,18 +201,14 @@ function drawing(own, monitors, boxWidth, boxHeight) {
     return { x: o.x, y: o.y, width: o.width, height: o.height, own: true, name: o.name, id: o.id }
   })
   if (placed.length === 0) placed.push({ x: 0, y: 0, width: 1920, height: 1080, own: true, name: "", id: "" })
-  var borrowed = monitors.map(function(m, i) { return { m: m, number: i + 1 } })
-  borrowed.sort(function(a, b) {
-    return (b.m.selected - a.m.selected) || (a.m.order - b.m.order) || (a.number - b.number)
-  })
-  borrowed.forEach(function(entry) {
-    var rect = beside(placed, logicalSize(entry.m.settings), entry.m.side)
+  ranked(monitors).forEach(function(m, i) {
+    var rect = beside(placed, logicalSize(m.settings), m.side)
     rect.own = false
-    rect.id = entry.m.id
-    rect.name = entry.m.name
-    rect.number = entry.number
-    rect.selected = entry.m.selected
-    rect.rotation = entry.m.settings.rotation
+    rect.id = m.id
+    rect.name = m.name
+    rect.number = i + 1
+    rect.selected = m.selected
+    rect.rotation = m.settings.rotation
     placed.push(rect)
   })
   var left = Math.min.apply(null, placed.map(function(r) { return r.x }))

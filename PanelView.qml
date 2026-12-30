@@ -13,6 +13,7 @@ Column {
   property string fontFamily: Style.font.family
   property string tab: "use"
   property string cursorKey: ""
+  property Item editor: null  // the text field being typed in
 
   signal reveal(Item item)
 
@@ -21,7 +22,10 @@ Column {
   readonly property color dimColor: Util.alpha(foreground, 0.68)
   readonly property color urgent: Commons.Color.urgent
   readonly property var request: status.lend.request
-  readonly property var missing: status.setup.missing
+  // A computer that only lends needs no Sunshine.
+  readonly property var missing: status.setup.missing.filter(function(m) {
+    return tab === "use" || m !== "sunshine"
+  })
   readonly property var error: {
     if (backend.commandError !== "") return { code: backend.commandError, field: "", holder: "" }
     return tab === "use" ? status.use.error : null
@@ -34,14 +38,6 @@ Column {
   function number(value) {
     var decimals = value % 1 === 0 ? 0 : (value * 10 % 1 === 0 ? 1 : 2)
     return Commons.I18n.formatNumber(value, decimals)
-  }
-
-  function errorText(e) {
-    var field = e.field !== "" && e.field !== undefined ? t("field." + e.field) : t("field.any")
-    var holder = e.holder || t("error.someone")
-    return t("error." + e.code)
-      .replace("{field}", function() { return field })
-      .replace("{holder}", function() { return holder })
   }
 
   // ── Keyboard ─────────────────────────────────────────────────────────────
@@ -109,6 +105,7 @@ Column {
     width: parent.width
     title: root.t("title")
     meta: {
+      if (root.status.use.phase === "cleaning") return root.t("state.disconnecting")
       if (root.status.use.state === "active") return root.t("state.active")
       if (root.status.use.state === "connecting") return root.t("state.connecting")
       return root.t("state.idle")
@@ -211,7 +208,16 @@ Column {
     Label {
       view: root
       width: parent.width
-      text: root.error ? root.errorText(root.error) : ""
+      text: root.error ? Logic.errorText(root.strings, root.error) : ""
+    }
+    ActionRow {
+      view: root
+      navKey: "prepare-error"
+      width: parent.width
+      // With something missing, the card above already offers it.
+      visible: root.missing.length === 0 && root.error !== null && Logic.PREPARABLE.indexOf(root.error.code) >= 0
+      text: root.t("setup.prepare")
+      onActivated: root.backend.setup()
     }
   }
 
@@ -237,13 +243,26 @@ Column {
 
   PanelSeparator { foreground: root.foreground }
 
-  ActionRow {
+  ConfirmRow {
+    readonly property bool forgetting: root.backend.busyCommand === "forget"
+
     view: root
     navKey: "forget"
     width: parent.width
     visible: root.tab === "use" && root.status.use.server !== null && root.status.use.state === "idle"
-    text: root.status.use.server ? root.t("more.forget").arg(root.status.use.server.name) : ""
-    onActivated: root.backend.run(["forget"])
+    target: root.status.use.server ? root.status.use.server.host : ""
+    idleText: root.status.use.server
+              ? root.t(forgetting ? "more.forgetting" : "more.forget").arg(root.status.use.server.name) : ""
+    confirmText: root.status.use.server ? root.t("more.forgetConfirm").arg(root.status.use.server.name) : ""
+    onConfirmed: if (!forgetting) root.backend.run(["forget"])
+  }
+
+  Label {
+    view: root
+    width: parent.width
+    visible: root.tab === "use" && root.backend.forgottenName !== ""
+    text: root.t("more.forgotten").arg(root.backend.forgottenName)
+    dim: true
   }
 
   ActionRow {

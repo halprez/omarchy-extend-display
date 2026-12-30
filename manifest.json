@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "author": "halprez",
   "license": "MIT",
-  "description": "Use the monitors of another Omarchy computer as extra screens of your own, or lend yours.",
+  "description": "Use the screens of another Omarchy computer as extra screens of your own, or lend yours.",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "BarWidget.qml" },
   "barWidget": {

@@ -29,6 +29,14 @@ Column {
     onRestored: root.chosen("resolution", "default")
   }
 
+  SizeRow {
+    view: root.view
+    navKey: root.keyPrefix + ":size"
+    width: parent.width
+    visible: !root.locked
+    onChosen: function(v) { root.chosen("resolution", v) }
+  }
+
   StepRow {
     view: root.view
     navKey: root.keyPrefix + ":rotation"

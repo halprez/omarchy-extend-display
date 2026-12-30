@@ -25,18 +25,46 @@ Panel {
     panelOpen: root.opened
   }
 
+  // Why the last connection failed or was cut, until the panel is opened.
+  readonly property var failure: {
+    if (helper.commandError !== "") return { code: helper.commandError, field: "", holder: "" }
+    return useState === "idle" ? helper.status.use.error : null
+  }
+  property bool failureSeen: false
+  readonly property bool failed: failure !== null && !failureSeen
+
+  onUseStateChanged: if (useState !== "idle") failureSeen = false
+  onFailureChanged: if (opened) failureSeen = true
+
   function tooltip() {
     if (request) return catalog.t("tooltip.request").arg(Logic.plain(request.name))
     var server = helper.status.use.server
     var name = server ? Logic.plain(server.name) : ""
+    if (helper.status.use.phase === "cleaning") return catalog.t("tooltip.disconnecting").arg(name)
     if (useState === "active") return catalog.t("tooltip.active").arg(name)
     if (useState === "connecting") return catalog.t("tooltip.connecting").arg(name)
-    if (helper.commandError !== "") return catalog.t("tooltip.failed")
+    if (failed)
+      return catalog.t("tooltip.failed") + "\n" + Logic.wrap(Logic.plain(Logic.errorText(catalog, failure)), 60)
     return catalog.t("tooltip.idle")
   }
 
-  onOpenedChanged: if (opened) {
+  function connectOrDisconnect() {
+    var use = helper.status.use
+    var unchosen = !use.server || !use.monitors.some(function(m) { return m.selected })
+    if (helper.loaded && use.state === "idle" && unchosen) {
+      open()
+      return
+    }
+    failureSeen = false
+    helper.run(["toggle"])
+  }
+
+  onOpenedChanged: {
+    helper.offerWanted = false
+    if (!opened) return
+    failureSeen = true
     helper.refresh()
+    helper.readOffer()
     if (panel.loadedContent) panel.loadedContent.reset()
   }
 
@@ -53,7 +81,7 @@ Panel {
     slotSize: Style.bar.statusSlot
     tooltipText: root.tooltip()
     onPressed: function(mouseButton) {
-      if (mouseButton === Qt.RightButton) helper.run(["toggle"])
+      if (mouseButton === Qt.RightButton) root.connectOrDisconnect()
       else root.toggle()
     }
   }
@@ -73,6 +101,19 @@ Panel {
     border.color: root.accent
   }
 
+  // The last connection did not work.
+  Text {
+    visible: root.failed && root.request === null && root.useState === "idle"
+    anchors.right: button.right
+    anchors.top: button.top
+    textFormat: Text.PlainText
+    text: "!"
+    color: Commons.Color.urgent
+    font.family: root.bar ? root.bar.fontFamily : Style.font.family
+    font.pixelSize: Style.font.caption
+    font.bold: true
+  }
+
   KeyboardPanel {
     id: panel
     anchorItem: button
@@ -86,6 +127,8 @@ Panel {
     content: PanelKeyCatcher {
       id: keys
       implicitHeight: view.implicitHeight
+      // While a field is being typed in, every key is its own.
+      blocked: view.editor !== null
       function reset() {
         flick.contentY = 0
         view.reset()
@@ -114,6 +157,7 @@ Panel {
           backend: helper
           strings: catalog
           fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+          onEditorChanged: if (editor === null) Qt.callLater(keys.forceActiveFocus)
           onReveal: function(item) {
             var top = item.mapToItem(view, 0, 0).y
             var limit = Math.max(0, flick.contentHeight - flick.height)

@@ -13,7 +13,7 @@ Column {
 
   readonly property var use: view.status.use
   readonly property var server: use.server
-  readonly property var monitors: use.monitors
+  readonly property var monitors: Logic.ranked(use.monitors)
   readonly property bool idle: use.state === "idle"
   readonly property var chosen: monitors.filter(function(m) { return m.selected })
   readonly property string shownId: {
@@ -67,6 +67,15 @@ Column {
     }
   }
 
+  ActionRow {
+    view: root.view
+    navKey: "other"
+    width: parent.width
+    visible: root.idle
+    text: view.t("use.otherHost")
+    onActivated: root.view.backend.setup(["choose"])
+  }
+
   Label {
     view: root.view
     width: parent.width
@@ -78,8 +87,17 @@ Column {
   Label {
     view: root.view
     width: parent.width
-    visible: root.server !== null && root.monitors.length === 0 && !root.reading && root.use.error === null
-             && root.view.missing.length === 0
+    visible: root.view.backend.offerStale && !root.reading
+    text: view.t("use.stale")
+    dim: true
+  }
+
+  Label {
+    view: root.view
+    width: parent.width
+    // Only once an offer could be read.
+    visible: root.server !== null && root.monitors.length === 0 && !root.reading && root.view.error === null
+             && root.view.missing.indexOf("plugin") < 0 && root.view.missing.indexOf("ssh") < 0
     text: root.server ? view.t("use.nothingLent").arg(root.server.name) : ""
   }
 
@@ -95,7 +113,7 @@ Column {
     width: parent.width
     visible: root.monitors.length > 0
     own: root.use.own
-    monitors: root.monitors
+    monitors: root.use.monitors
     current: root.shownId
     onPicked: function(id) { root.openId = id }
   }
@@ -126,6 +144,32 @@ Column {
     }
   }
 
+  // ── What the other computer may do ───────────────────────────────────────
+  Column {
+    width: parent.width
+    spacing: Style.space(4)
+    visible: root.server !== null && root.idle && root.monitors.length > 0
+
+    SwitchRow {
+      view: root.view
+      navKey: "input"
+      width: parent.width
+      text: root.server ? view.t("use.input").arg(root.server.name) : ""
+      checked: root.use.input
+      onToggled: root.view.backend.chooseInput(!root.use.input)
+    }
+
+    Label {
+      view: root.view
+      width: parent.width
+      leftPadding: Style.space(10)
+      rightPadding: Style.space(10)
+      text: root.server ? view.t(root.use.input ? "use.trust" : "use.trustViewOnly").arg(root.server.name) : ""
+      font.pixelSize: Style.font.bodySmall
+      dim: true
+    }
+  }
+
   ActionRow {
     view: root.view
     navKey: "main"
@@ -146,7 +190,7 @@ Column {
   Label {
     view: root.view
     width: parent.width
-    visible: !root.idle && root.monitors.length > 0
+    visible: root.use.phase === "active" && root.monitors.length > 0
     text: view.t("use.lockedWhileConnected")
     font.pixelSize: Style.font.bodySmall
     dim: true
@@ -206,11 +250,11 @@ Column {
         view: root.view
         navKey: "use:" + entry.modelData.id + ":order"
         width: parent.width
-        visible: entry.open && root.monitors.length > 1
+        visible: entry.open && entry.modelData.selected && root.chosen.length > 1
         label: view.t("setting.order")
-        value: String(entry.modelData.order)
-        options: root.monitors.map(function(m, i) {
-          return { value: String(i), label: root.view.t(i === 0 ? "order.first" : "order.next").arg(i + 1) }
+        value: String(entry.index)
+        options: root.chosen.map(function(m, i) {
+          return { value: String(i), label: i === 0 ? root.view.t("order.first") : root.view.t("order.next").arg(i + 1) }
         })
         onChosen: function(v) { entry.choose("order", v) }
         onRestored: entry.choose("order", "default")

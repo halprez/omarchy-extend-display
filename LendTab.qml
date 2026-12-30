@@ -120,30 +120,17 @@ Column {
     Repeater {
       model: root.known.length
 
-      // Forgetting takes a second press; leaving the row withdraws the first.
-      ActionRow {
+      ConfirmRow {
         required property int index
         readonly property var computer: root.known[index] || { id: "", name: "" }
-        property string armedId: ""
-        property double armedAt: 0
-        readonly property bool armed: armedId === computer.id
 
         view: root.view
         navKey: "known:" + computer.id
         width: root.width
-        primary: armed
-        text: view.t(armed ? "lend.forgetConfirm" : "more.forget").arg(computer.name)
-        onHasCursorChanged: if (!hasCursor) armedId = ""
-        onActivated: {
-          if (!armed) {
-            armedId = computer.id
-            armedAt = Date.now()
-          } else if (Date.now() - armedAt > Application.styleHints.mouseDoubleClickInterval) {
-            // Sooner than that it is a double click, not a confirmation.
-            armedId = ""
-            root.view.backend.run(["revoke", computer.id])
-          }
-        }
+        target: computer.id
+        idleText: view.t("more.forget").arg(computer.name)
+        confirmText: view.t("more.forgetConfirm").arg(computer.name)
+        onConfirmed: root.view.backend.run(["revoke", computer.id])
       }
     }
   }
