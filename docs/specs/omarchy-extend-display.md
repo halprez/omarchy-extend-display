@@ -268,20 +268,33 @@ lo usa y ofrece Recuperar.
   0600. Su web solo admite conexiones del propio equipo.
 - La implementación requiere `reviewer --mode security`.
 
-### Riesgos por resolver antes de construir
+### Riesgos comprobados con el prototipo (2026-12-30)
 
-1. **Teclado y ratón del servidor.** Sin probar: si al usarlos sobre una
-   pantalla prestada el puntero cae en la pantalla correcta del cliente.
-2. **Dos instancias a la vez.** Sin probar en una GPU integrada (Intel Iris Xe).
-3. **Colocar cada Moonlight en su monitor.** Hay que comprobar si basta con una
-   regla de Hyprland por ventana.
-4. **Recargas de Hyprland.** Cambiar de tema o guardar la configuración puede
-   reaplicar las reglas y descolocar la pantalla virtual.
-5. **Suspensión.** Otro proyecto describe salidas *headless* en negro al
+Entre dos equipos con Omarchy 4.6.3, uno con GPU integrada Intel Iris Xe.
+
+| Riesgo | Resultado | Qué obliga a hacer |
+|---|---|---|
+| Dos pantallas a la vez | Funciona: 57 fps en cada una, 0 % de pérdidas y 1 ms de red, con texto en movimiento | Ver «Ancho de banda» |
+| Cada Moonlight en su monitor | Funciona, también en vertical | Mover la ventana cuyo título acaba en ` - Moonlight`. Antes aparece otra provisional que no sirve |
+| Puntero del servidor | Cae en el punto exacto al entrar en cada pantalla | El escritorio del cliente debe empezar en `0x0` mientras dura la conexión. Si no, Sunshine y Hyprland calculan posiciones distintas |
+| Recarga de Hyprland | La imagen no se corta y las ventanas siguen en su sitio, pero se pierden tamaño, giro y posición | Escuchar `configreloaded` y volver a aplicar la distribución |
+
+También se vio que la identidad de cada pantalla (id, clave y certificado) debe
+ser persistente: si cambia, Moonlight no la reconoce ni pide emparejarse.
+
+**Ancho de banda.** Con ruido aleatorio en las dos pantallas y un enlace de
+100 Mb/s se perdió el 98 % de los fotogramas. Sunshine avisa de que el
+codificador de Intel trabaja a calidad constante (CQP), así que es probable que
+no respete el límite de tasa. Hay que confirmarlo y, si es así, limitarla. El
+panel avisará si el enlace es de 100 Mb/s o menos.
+
+### Riesgos pendientes
+
+1. **Teclado y movimiento real del ratón** del servidor. El prototipo solo movió
+   el puntero por software, y dentro de una misma pantalla no se propagaba.
+2. **Suspensión.** Otro proyecto describe salidas *headless* en negro al
    reanudar.
-
-Los cinco se comprueban con el prototipo antes de escribir el plugin. Si el 1
-o el 3 fallan, se revisa esta spec.
+3. **Vídeo a pantalla completa** en las dos pantallas a la vez.
 
 ### Publicación
 
