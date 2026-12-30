@@ -22,19 +22,6 @@ from .lender_case import Desk, Process, TALL_ID, WIDE_ID
 ROOT = Path(__file__).resolve().parents[2]
 
 
-class SetupTest(unittest.TestCase):
-    def test_lending_needs_moonlight_and_borrowing_sunshine(self):
-        for lending, installed, missing in (
-            (False, {"sunshine", "ssh"}, []),
-            (False, {"moonlight"}, ["sunshine", "ssh"]),
-            (True, {"moonlight", "ssh"}, []),
-            (True, {"sunshine", "ssh"}, ["moonlight"]),
-        ):
-            with self.subTest(lending=lending, installed=installed):
-                which = lambda name: name if name in installed else None
-                self.assertEqual(cli.setup_missing(lending=lending, which=which), missing)
-
-
 class CommandsTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -72,6 +59,7 @@ class CommandsTest(unittest.TestCase):
             environ={},
             ssh_config=config,
             which=lambda name: name,
+            missing=lambda *, lending, **_: ["moonlight"] if lending else [],
             card_speed=lambda: 1000,
             popen=popen,
             api=Api,
@@ -105,6 +93,11 @@ class CommandsTest(unittest.TestCase):
         with self.assertRaises(Rejected) as refused:
             command(*arguments)
         self.assertEqual(refused.exception.code, code)
+
+    def test_status_says_what_is_missing_for_what_this_computer_does(self):
+        self.assertEqual(self.commands.status()["setup"], {"missing": []})
+        self.commands.lend(WIDE_ID, "lent", "yes")
+        self.assertEqual(self.commands.status()["setup"], {"missing": ["moonlight"]})
 
     def test_status_before_anything(self):
         use = self.commands.status()["use"]

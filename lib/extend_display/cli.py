@@ -15,7 +15,19 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import Rejected, client, connection, desktop, ports, protocol, server, state, sunshine, terms
+from . import (
+    Rejected,
+    client,
+    connection,
+    desktop,
+    ports,
+    protocol,
+    server,
+    setup_plan,
+    state,
+    sunshine,
+    terms,
+)
 from . import session as phases
 from .borrower import Borrower, busy_ports, effective, fps_options, hosts_in, slow_link
 from .lender import Lender
@@ -23,16 +35,6 @@ from .screens import Screens, rect_of
 
 _STARTUP = 5  # seconds the supervisor has to take its lock
 _COMMANDS = "commands"
-
-
-def setup_missing(*, lending, which=shutil.which):
-    """What `status` reports as missing, from cheap local checks.
-
-    A computer that lends shows pictures with Moonlight; any other one is taken
-    to borrow, and sends them with Sunshine.
-    """
-    needed = ["moonlight" if lending else "sunshine", "ssh"]
-    return [program for program in needed if not which(program)]
 
 
 class Commands:
@@ -47,6 +49,7 @@ class Commands:
         environ=os.environ,
         ssh_config=None,
         which=shutil.which,
+        missing=setup_plan.missing,
         card_speed=terms.card_speed,
         popen=subprocess.Popen,
         api=sunshine.Api,
@@ -63,6 +66,7 @@ class Commands:
         self._environ = environ
         self._ssh_config = ssh_config or Path.home() / ".ssh/config"
         self._which = which
+        self._missing = missing
         self._card_speed = card_speed
         self._popen = popen
         self._api = api
@@ -87,7 +91,7 @@ class Commands:
                 "error": error,
             },
             "lend": lend,
-            "setup": {"missing": setup_missing(lending=lending, which=self._which)},
+            "setup": {"missing": self._missing(lending=lending, store=self.store, which=self._which)},
         }
 
     def server(self, host):
