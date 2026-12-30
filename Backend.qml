@@ -17,6 +17,8 @@ Item {
   property bool loaded: false
   property bool unreadable: false
   property string commandError: ""
+  // A later reading that works takes back the failure of an earlier one.
+  property bool _readingFailed: false
   // The offer on screen is the last one read: asking again did not work.
   property bool offerStale: false
   // The computer just forgotten, until the next order.
@@ -75,17 +77,21 @@ Item {
   function askOffer() {
     if (!offerWanted || !loaded) return
     offerWanted = false
-    var reading = (current ? [current] : []).concat(queue)
-      .some(function(order) { return ["server", "refresh"].indexOf(order.args[0]) >= 0 })
+    var reading = (current ? [current] : []).concat(queue).some(reads)
     // Not while somebody waits for an answer: it would queue behind this.
     if (reading || !status.use.server || status.use.state !== "idle" || status.lend.request) return
     offerStale = false
     enqueue(["refresh"], true)
   }
 
+  // Whether an order asks the lender for its offer.
+  function reads(order) {
+    return order.args[0] === "server" || order.args[0] === "refresh"
+  }
+
   // Whether an order changes what the status says by the time it ends.
   function changes(order) {
-    return ["server", "refresh", "forget"].indexOf(order.args[0]) < 0
+    return !reads(order) && order.args[0] !== "forget"
   }
 
   function next() {
@@ -102,7 +108,13 @@ Item {
     var order = current
     if (_exitCode !== 0) {
       if (order.quiet && status.use.monitors.length > 0) offerStale = true
-      else commandError = Logic.errorCode(errors.text)
+      // Nobody asked for a quiet reading: it does not replace what an order said.
+      else if (!order.quiet || commandError === "" || _readingFailed) {
+        commandError = Logic.errorCode(errors.text)
+        _readingFailed = reads(order)
+      }
+    } else if (reads(order)) {
+      if (_readingFailed) commandError = ""
     } else if (order.args[0] === "forget" && status.use.server) {
       forgottenName = status.use.server.name
     }

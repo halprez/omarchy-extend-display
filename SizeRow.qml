@@ -10,11 +10,13 @@ NavRow {
   id: root
 
   property bool invalid: false
+  // The monitor stands on its side, which invites typing the size that way.
+  property bool turned: false
 
   signal chosen(string value)
 
   implicitHeight: Math.max(44, Style.space(36))
-                  + (invalid ? problem.implicitHeight + Style.space(6) : 0)
+                  + (turned || invalid ? notes.implicitHeight + Style.space(6) : 0)
   onActivated: field.forceActiveFocus()
 
   function apply() {
@@ -65,18 +67,30 @@ NavRow {
     Keys.onDownPressed: { focus = false; root.view.move(0, 1) }
   }
 
-  Label {
-    id: problem
-    view: root.view
-    visible: root.invalid
+  Column {
+    id: notes
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.bottom: parent.bottom
     anchors.leftMargin: Style.space(10)
     anchors.rightMargin: Style.space(10)
     anchors.bottomMargin: Style.space(3)
-    text: root.view.t("size.invalid")
-    color: Commons.Color.urgent
-    font.pixelSize: Style.font.bodySmall
+
+    Label {
+      view: root.view
+      width: parent.width
+      visible: root.turned
+      text: root.view.t("size.unrotated")
+      font.pixelSize: Style.font.bodySmall
+      dim: true
+    }
+    Label {
+      view: root.view
+      width: parent.width
+      visible: root.invalid
+      text: root.view.t("size.invalid")
+      color: Commons.Color.urgent
+      font.pixelSize: Style.font.bodySmall
+    }
   }
 }

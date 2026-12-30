@@ -101,13 +101,15 @@
   "error.show_timeout": "La imagen no ha llegado a verse en el otro equipo. Comprueba que sus pantallas están encendidas y vuelve a intentarlo.",
   "error.link_lost": "Se ha perdido la conexión. Tus ventanas han vuelto aquí. Revisa la red y vuelve a conectar.",
   "error.video_lost": "Ha dejado de llegar la imagen. Tus ventanas han vuelto aquí. Vuelve a conectar.",
-  "error.reclaimed": "El otro equipo ha recuperado una pantalla y se han desconectado todas. Tus ventanas han vuelto aquí. Para usar las demás, quita esa y vuelve a conectar.",
+  "error.reclaimed": "El otro equipo ha recuperado la pantalla «{monitor}» y se ha cortado la conexión. Tus ventanas han vuelto aquí. Si usas más pantallas, quita esa y vuelve a conectar.",
+  "error.reclaimedUnlisted": "El otro equipo ha recuperado una de sus pantallas y se ha cortado la conexión. Tus ventanas han vuelto aquí. Vuelve a consultar antes de conectar otra vez.",
   "error.monitor_gone": "Se ha desenchufado una pantalla en el otro equipo. Tus ventanas han vuelto aquí. Vuelve a consultar y conecta otra vez.",
   "error.no_moonlight": "En el otro equipo falta Moonlight, para mostrar la imagen. Instálalo con Preparar.",
-  "error.unreachable": "No se puede llegar al otro equipo. Comprueba que está encendido y que puedes entrar por SSH, o usa Preparar.",
+  "error.unreachable": "El otro equipo no responde, o puede que le falte este plugin. Comprueba que está encendido y que puedes entrar por SSH, o usa Preparar.",
   "error.no_server": "Elige antes un equipo en Usar.",
   "error.no_monitors": "Elige antes una pantalla.",
   "error.request_expired": "La petición ha caducado. Vuelve a conectar desde el otro equipo.",
   "size.example": "1600x900",
+  "size.unrotated": "Escribe la medida sin girar: el ancho primero, como en 1600x900.",
   "size.invalid": "Escribe ancho x alto, entre 640x480 y 3840x2160. Por ejemplo: 1600x900."
 }

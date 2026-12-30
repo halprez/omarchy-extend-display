@@ -34,6 +34,7 @@ Column {
     navKey: root.keyPrefix + ":size"
     width: parent.width
     visible: !root.locked
+    turned: root.monitor.settings.rotation % 180 !== 0
     onChosen: function(v) { root.chosen("resolution", v) }
   }
 

@@ -36,10 +36,13 @@ function errorCode(raw) {
   return ERRORS.indexOf(code) >= 0 ? code : "internal"
 }
 
-function errorText(strings, error) {
+function errorText(strings, error, monitors) {
+  var screen = (monitors || []).filter(function(m) { return m.id === error.monitor })[0]
+  var key = error.code === "reclaimed" && !screen ? "reclaimedUnlisted" : error.code
   var field = strings.t("field." + (error.field || "any"))
   var holder = error.holder || strings.t("error.someone")
-  return strings.t("error." + error.code)
+  return strings.t("error." + key)
+    .replace("{monitor}", function() { return screen.name })
     .replace("{field}", function() { return field })
     .replace("{holder}", function() { return holder })
 }

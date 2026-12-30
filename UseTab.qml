@@ -208,7 +208,11 @@ Column {
       readonly property bool open: root.idle && root.shownId === modelData.id
       readonly property bool locked: !modelData.allow_changes
 
-      function choose(key, value) { root.view.backend.choose("use", modelData.id, key, value) }
+      // Acting on a screen pins its card, which may move in the list.
+      function choose(key, value) {
+        root.openId = modelData.id
+        root.view.backend.choose("use", modelData.id, key, value)
+      }
 
       width: root.width
       spacing: Style.space(2)

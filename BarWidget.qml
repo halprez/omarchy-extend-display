@@ -23,6 +23,8 @@ Panel {
   Backend {
     id: helper
     panelOpen: root.opened
+    // A failure from before the shell started is not news.
+    onLoadedChanged: root.failureSeen = root.failure !== null
   }
 
   // Why the last connection failed or was cut, until the panel is opened.
@@ -44,7 +46,7 @@ Panel {
     if (useState === "active") return catalog.t("tooltip.active").arg(name)
     if (useState === "connecting") return catalog.t("tooltip.connecting").arg(name)
     if (failed)
-      return catalog.t("tooltip.failed") + "\n" + Logic.wrap(Logic.plain(Logic.errorText(catalog, failure)), 60)
+      return catalog.t("tooltip.failed") + "\n" + Logic.wrap(Logic.plain(Logic.errorText(catalog, failure, helper.status.use.monitors)), 60)
     return catalog.t("tooltip.idle")
   }
 

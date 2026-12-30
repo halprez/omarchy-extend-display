@@ -208,7 +208,7 @@ Column {
     Label {
       view: root
       width: parent.width
-      text: root.error ? Logic.errorText(root.strings, root.error) : ""
+      text: root.error ? Logic.errorText(root.strings, root.error, root.status.use.monitors) : ""
     }
     ActionRow {
       view: root

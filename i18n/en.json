@@ -101,13 +101,15 @@
   "error.show_timeout": "The picture didn't appear on the other computer. Check that its screens are on and try again.",
   "error.link_lost": "The connection was lost. Your windows are back here. Check the network and connect again.",
   "error.video_lost": "The picture stopped arriving. Your windows are back here. Connect again.",
-  "error.reclaimed": "The other computer took a screen back, so all of them were disconnected. Your windows are here again. To use the rest, leave that one out and connect again.",
+  "error.reclaimed": "The other computer took back “{monitor}”, so the connection ended. Your windows are back here. If you use other screens, leave that one out and connect again.",
+  "error.reclaimedUnlisted": "The other computer took back one of its screens, so the connection ended. Your windows are back here. Check again before reconnecting.",
   "error.monitor_gone": "A screen was unplugged on the other computer. Your windows are back here. Check again and reconnect.",
   "error.no_moonlight": "Moonlight, which shows the picture, is missing on the other computer. Install it with Prepare.",
-  "error.unreachable": "Can't reach the other computer. Check that it's on and that you can log in over SSH, or use Prepare.",
+  "error.unreachable": "The other computer isn't responding, or it may be missing this plugin. Check that it's on and that you can log in over SSH, or use Prepare.",
   "error.no_server": "Choose a computer in Use first.",
   "error.no_monitors": "Choose a screen first.",
   "error.request_expired": "That request has expired. Connect again from the other computer.",
   "size.example": "1600x900",
+  "size.unrotated": "Type the size unrotated: width first, as in 1600x900.",
   "size.invalid": "Type width x height, from 640x480 to 3840x2160. For example: 1600x900."
 }
