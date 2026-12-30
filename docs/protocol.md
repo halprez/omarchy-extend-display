@@ -126,6 +126,31 @@ One object with three sections, always present.
 The logical size of a virtual display, for the scale drawing, is `resolution` with width and
 height swapped at 90 or 270 degrees, divided by `scale`.
 
+Also present:
+
+| Field | Values |
+|---|---|
+| `use.hosts[]` | SSH destinations offered as servers, as plain strings |
+| `lend.request` | `null`, or `{id, name}`: a computer asking to pair, waiting for an answer here |
+
+## Commands
+
+The panel runs these as argument lists. They print nothing on success; on failure they exit
+with 1 and print one error code to standard error. The panel then reads `status --json`.
+
+| Command | Effect |
+|---|---|
+| `status --json` | The object above; never waits for the other computer |
+| `server HOST` | Choose the lender and read its offer |
+| `refresh` | Read the offer of the chosen lender again |
+| `use MONITOR KEY VALUE` | `selected` (`yes`, `no`), `side`, `order`, `resolution` (`1920x1080`), `rotation`, `scale`, `fps`; the value `default` drops a choice |
+| `connect`, `disconnect`, `toggle` | Start or end the connection; they return at once, progress is in `status` |
+| `lend MONITOR KEY VALUE` | `lent`, `allow_changes` (`yes`, `no`), or a default: `resolution`, `rotation`, `scale`, `fps` |
+| `answer ID yes`, `answer ID no` | Reply to `lend.request` |
+| `reclaim MONITOR` | Take a lent monitor back |
+| `forget` | Unpair from the chosen lender |
+| `serve` | Lender's end of the control channel; only SSH runs it |
+
 ### Borrower with two displays connected
 
 ```json

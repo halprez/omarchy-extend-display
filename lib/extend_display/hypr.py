@@ -45,7 +45,7 @@ class Window:
     pid: int
     title: str
     monitor: int  # Monitor.id
-    workspace: int
+    workspace: int | None  # None in a special one, such as minimized
     fullscreen: bool
 
 
@@ -194,7 +194,7 @@ def _window(data):
         pid=data["pid"],
         title=data["title"],
         monitor=data["monitor"],
-        workspace=data["workspace"]["id"],
+        workspace=data["workspace"].get("id"),
         fullscreen=bool(data["fullscreen"]),
     )
 

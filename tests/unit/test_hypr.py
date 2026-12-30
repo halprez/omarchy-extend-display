@@ -78,6 +78,18 @@ class Queries(unittest.TestCase):
         self.assertEqual((window.address, window.pid, window.workspace), ("0xabc", 5, 2))
         self.assertTrue(window.fullscreen)
 
+    def test_a_minimized_window_has_no_workspace_number(self):
+        client = {
+            "address": "0xabc",
+            "pid": 5,
+            "title": "x",
+            "monitor": 0,
+            "workspace": {"name": "special:minimized"},
+            "fullscreen": 0,
+        }
+        (window,) = hyprland(Fake(clients=[client])).windows()
+        self.assertIsNone(window.workspace)
+
 
 class Place(unittest.TestCase):
     def test_sends_a_lua_rule_and_returns_what_hyprland_applied(self):
