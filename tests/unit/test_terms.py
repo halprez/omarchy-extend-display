@@ -27,6 +27,20 @@ class PureRulesTest(unittest.TestCase):
             self.assertFalse(terms.lending_of(monitor(), entry).lent)
         self.assertTrue(terms.lending_of(monitor(), {"lent": True}).allow_changes)
 
+    def test_damaged_acceptances_are_ignored(self):
+        good = {"id": "a", "name": "laptop", "paired": []}
+        stored = {"good": good, "text": "yes", "nameless": {"id": "b", "paired": []},
+                  "unlisted": {"id": "c", "name": "x"}}
+
+        self.assertEqual(terms.acceptances(stored), {"good": good})
+
+    def test_only_losing_a_pairing_it_had_means_a_computer_forgot_us(self):
+        acceptance = {"id": "a", "name": "laptop", "paired": [WIDE_ID]}
+
+        self.assertTrue(terms.has_forgotten(acceptance, WIDE_ID))
+        self.assertFalse(terms.has_forgotten(acceptance, "f" * 16))
+        self.assertFalse(terms.has_forgotten(None, WIDE_ID))
+
     def test_stored_defaults_that_no_longer_fit_are_ignored(self):
         for defaults in ({"rotation": 45}, {"colour": 1}, 7):
             lending = terms.lending_of(monitor(), {"defaults": defaults})

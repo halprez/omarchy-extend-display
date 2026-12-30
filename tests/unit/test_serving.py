@@ -7,6 +7,9 @@ from extend_display.serving import Session
 from .lender_case import Case, Done, KEY, OTHER, Process, SESSION, TALL_ID, WIDE_ID
 
 
+ADDRESS = "192.0.2.7"
+
+
 class SessionTest(Case):
     def setUp(self):
         super().setUp()
@@ -15,6 +18,7 @@ class SessionTest(Case):
         self.paired = False
         self.video = True
         self.card_speed = None
+        self.lender.accept(ADDRESS, "laptop")
         self.session = self.start(KEY)
 
     def start(self, key, sent=None):
@@ -36,7 +40,7 @@ class SessionTest(Case):
         self.addCleanup(os.close, self.store.hold(key))
         return Session(
             key,
-            "192.0.2.7",
+            ADDRESS,
             self.lender,
             lambda message: sent.append(protocol.parse(protocol.encode(message))),
             popen=popen,
@@ -82,6 +86,24 @@ class SessionTest(Case):
 
     def kinds(self):
         return [m["type"] for m in self.sent]
+
+    def stranger(self):
+        """Nobody has accepted the borrower here."""
+        for computer in self.known():
+            self.lender.revoke(computer["id"])
+
+    def known(self):
+        return self.lender.status()["known"]
+
+    def pair(self, ident=WIDE_ID, session=None):
+        self.say("pair", session, monitor=ident, port=48089, pin="1234")
+        (session or self.session).tick()
+
+    def accept_and_pair(self):
+        self.lender.answer(self.lender.status()["request"]["id"], True)
+        self.session.tick()
+        self.paired = True
+        self.wait(2)
 
     def assert_ended(self, kind, code):
         self.assertTrue(self.session.done)
@@ -145,6 +167,7 @@ class SessionTest(Case):
         self.assertEqual(self.lender.holders(), {WIDE_ID: "laptop"})
 
     def test_pairing_waits_for_a_person_to_accept(self):
+        self.stranger()
         self.hello()
         self.say("pair", monitor=WIDE_ID, port=48089, pin="1234")
         self.session.tick()
@@ -163,8 +186,9 @@ class SessionTest(Case):
         self.assertIn("paired", self.kinds())
         self.assertIsNotNone(self.processes[0].poll())
         self.assertIsNone(self.lender.status()["request"])
+        self.assertEqual([c["name"] for c in self.known()], ["laptop"])
 
-    def test_an_already_paired_instance_asks_nobody(self):
+    def test_an_accepted_computer_that_is_already_paired_asks_nobody(self):
         self.paired = True
         self.hello()
 
@@ -174,7 +198,67 @@ class SessionTest(Case):
         self.assertIn("paired", self.kinds())
         self.assertEqual((self.notified, self.processes), ([], []))
 
+    def test_an_accepted_computer_pairs_a_new_monitor_without_asking(self):
+        self.lender.note_paired(ADDRESS, WIDE_ID)
+        self.hello()
+
+        self.pair(TALL_ID)
+        self.paired = True
+        self.wait(2)
+
+        self.assertEqual(self.processes[0].argv[:2], ["moonlight", "pair"])
+        self.assertEqual(self.notified, [])
+        self.assertIn("paired", self.kinds())
+
+    def test_a_paired_stranger_is_still_asked_about(self):
+        self.stranger()
+        self.paired = True
+        self.hello()
+
+        self.pair()
+
+        self.assertNotIn("paired", self.kinds())
+        self.lender.answer(self.lender.status()["request"]["id"], True)
+        self.session.tick()
+        self.assertIn("paired", self.kinds())
+        self.assertEqual(self.processes, [])
+        self.assertEqual(len(self.known()), 1)
+
+    def test_a_computer_that_forgot_us_is_asked_about_again(self):
+        self.lender.note_paired(ADDRESS, WIDE_ID)
+        self.hello()
+
+        self.pair()
+
+        self.assertIsNotNone(self.lender.status()["request"])
+        self.assertEqual((self.processes, self.known()), ([], []))
+        self.accept_and_pair()
+        self.assertIn("paired", self.kinds())
+        self.assertEqual(len(self.known()), 1)
+
+    def test_a_revoked_computer_is_taken_its_monitors_and_asked_about_again(self):
+        self.connect()
+
+        self.stranger()
+        self.session.tick()
+
+        self.assertEqual(self.last("reclaim")["monitor"], WIDE_ID)
+        self.assertIsNotNone(self.processes[0].poll())
+        self.assertEqual(self.lender.holders(), {})
+        self.paired = True
+        self.pair()
+        self.assertIsNotNone(self.lender.status()["request"])
+
+    def test_nothing_is_reserved_for_a_computer_nobody_accepted(self):
+        self.stranger()
+        self.hello()
+
+        self.reserve()
+
+        self.assert_ended("error", "pair_rejected")
+
     def test_a_refused_pairing_ends_the_session(self):
+        self.stranger()
         self.hello()
         self.say("pair", monitor=WIDE_ID, port=48089, pin="1234")
         self.session.tick()
@@ -183,8 +267,10 @@ class SessionTest(Case):
         self.session.tick()
 
         self.assert_ended("error", "pair_rejected")
+        self.assertEqual(self.known(), [])
 
     def test_an_unanswered_pairing_expires(self):
+        self.stranger()
         self.hello()
         self.say("pair", monitor=WIDE_ID, port=48089, pin="1234")
 
@@ -192,7 +278,7 @@ class SessionTest(Case):
             self.wait(2)
 
         self.assert_ended("error", "pair_timeout")
-        self.assertEqual(self.processes, [])
+        self.assertEqual((self.processes, self.known()), ([], []))
 
     def test_shown_once_the_window_is_placed_and_video_arrives(self):
         self.video = False

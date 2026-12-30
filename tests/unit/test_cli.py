@@ -202,6 +202,15 @@ class CommandsTest(unittest.TestCase):
     def test_a_destination_that_looks_like_an_option_is_refused(self):
         self.assert_refused("invalid_value", self.commands.server, "-oProxyCommand=x")
 
+    def test_revoke_drops_a_computer_from_the_known_ones(self):
+        self.commands.lender.accept("192.0.2.7", "laptop")
+        (computer,) = self.commands.status()["lend"]["known"]
+
+        self.commands.revoke(computer["id"])
+
+        self.assertEqual(self.commands.status()["lend"]["known"], [])
+        self.assert_refused("invalid_value", self.commands.revoke, computer["id"])
+
     def test_forget_unpairs_every_identity_and_keeps_it(self):
         self.ready()
         self.commands.borrower.firewall_ports("desk")

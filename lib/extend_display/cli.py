@@ -145,6 +145,9 @@ class Commands:
     def reclaim(self, monitor):
         self.lender.reclaim(monitor)
 
+    def revoke(self, computer):
+        self.lender.revoke(computer)
+
     @contextmanager
     def _exclusive(self):
         with self.store.update(_COMMANDS):
@@ -285,6 +288,7 @@ _ARGUMENTS = {
     "lend": 3,
     "answer": 2,
     "reclaim": 1,
+    "revoke": 1,
     "forget": 0,
     "serve": 0,
 }

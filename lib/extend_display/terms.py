@@ -97,6 +97,25 @@ def pending_request(sessions, now):
     return min(waiting, key=lambda item: item[:2])[1:] if waiting else None
 
 
+def acceptances(stored):
+    """{address: acceptance} of the computers a person said yes to, however damaged."""
+    return {
+        address: entry
+        for address, entry in stored.items()
+        if isinstance(entry, dict)
+        and all(isinstance(entry.get(field), str) for field in ("id", "name"))
+        and isinstance(entry.get("paired"), list)
+    }
+
+
+def has_forgotten(acceptance, monitor_id):
+    """Whether a computer that is no longer paired for a monitor forgot us on purpose.
+
+    One never paired for it just has a new identity to pair, which needs no question.
+    """
+    return acceptance is not None and monitor_id in acceptance["paired"]
+
+
 def reservations(sessions):
     return tuple(
         reservation.Reservation(monitor, record["name"], key, expires)

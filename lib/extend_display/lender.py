@@ -1,11 +1,16 @@
 """What this computer lends, and what its live sessions hold.
 
-Commands and sessions are different processes. They share two files: `lend.json`
-(decisions that last) and `sessions.json` (one record per live session), which each
-session reads a few times a second.
+Commands and sessions are different processes. They share three files: `lend.json`
+(decisions that last), `known.json` (computers a person accepted) and `sessions.json`
+(one record per live session), which each session reads a few times a second.
+
+A computer is told apart by the address its SSH connection comes from: the borrower
+chooses its name, which is only shown, but not that address. A new address is asked
+about again, and whoever takes over an accepted one is not.
 """
 
 import logging
+import secrets
 import time
 from dataclasses import asdict
 
@@ -13,6 +18,7 @@ from . import Rejected, desktop, hypr, settings, state, terms
 
 LENDING = "lend"
 SESSIONS = "sessions"
+KNOWN = "known"
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +83,42 @@ class Lender:
             )
         pending = terms.pending_request(self.live_sessions(), self.clock())
         request = pending and {"id": pending[1]["id"], "name": self._name_of(pending[0])}
-        return {"monitors": shown, "request": request}
+        known = [{"id": a["id"], "name": a["name"]} for a in self._acceptances().values()]
+        return {"monitors": shown, "request": request, "known": known}
+
+    def accepts(self, address):
+        return address in self._acceptances()
+
+    def accept(self, address, name):
+        with self.store.update(KNOWN) as known:
+            known[address] = {"id": secrets.token_hex(8), "name": name, "paired": []}
+
+    def note_paired(self, address, monitor_id):
+        """Remember the pairing of an accepted computer; nothing for any other."""
+        with self.store.update(KNOWN) as known:
+            entry = terms.acceptances(known).get(address)
+            if entry is not None and monitor_id not in entry["paired"]:
+                entry["paired"].append(monitor_id)
+
+    def note_unpaired(self, address, monitor_id):
+        """Drop the acceptance of a computer that turns out to have forgotten us."""
+        with self.store.update(KNOWN) as known:
+            if terms.has_forgotten(terms.acceptances(known).get(address), monitor_id):
+                del known[address]
+
+    def revoke(self, computer_id):
+        """Forget an accepted computer and take back the monitors it uses."""
+        # Under the sessions lock, so that it cannot reserve between the two steps.
+        with self.store.update(SESSIONS) as sessions:
+            with self.store.update(KNOWN) as known:
+                entries = terms.acceptances(known).items()
+                address = next((a for a, e in entries if e["id"] == computer_id), None)
+                if address is None:
+                    raise Rejected("invalid_value", field="id")
+                del known[address]
+            for record in sessions.values():
+                if record.get("address") == address:
+                    _ask_back(record, [monitor for monitor, _ in record.get("reservations", ())])
 
     def lend(self, monitor_id, key, text):
         value = terms.parse_value(key, text)
@@ -114,7 +155,7 @@ class Lender:
         with self.store.update(SESSIONS) as sessions:
             for record in sessions.values():
                 if any(monitor == monitor_id for monitor, _ in record.get("reservations", ())):
-                    record["reclaim"] = [*record.get("reclaim", ()), monitor_id]
+                    _ask_back(record, [monitor_id])
 
     def restore(self, key, description):
         """Undo our rotation of a monitor, unless somebody changed it since."""
@@ -162,6 +203,9 @@ class Lender:
             if not self.store.held(key):
                 self.cleanup(key)
 
+    def _acceptances(self):
+        return terms.acceptances(self.store.load(KNOWN))
+
     def _name_of(self, key):
         return self.store.load(SESSIONS).get(key, {}).get("name", "?")
 
@@ -184,3 +228,9 @@ class Lender:
         if self._session is None:
             self._session = self._connect()
         return self._session
+
+
+def _ask_back(record, monitor_ids):
+    """The session that owns `record` gives these monitors back on its next tick."""
+    if monitor_ids:
+        record["reclaim"] = [*record.get("reclaim", ()), *monitor_ids]

@@ -178,7 +178,7 @@ class Session:
         self._session, self._name = hello["session"], hello["name"]
         self._lender.reconcile()
         with self._lender.store.update(SESSIONS) as sessions:
-            sessions[self._key] = {"name": self._name}
+            sessions[self._key] = {"name": self._name, "address": self._address}
         holders = self._lender.holders(but=self._key)
         offered = []
         for key, (monitor, lending) in self._lender.monitors().items():
@@ -219,6 +219,8 @@ class Session:
     def _reserve(self, message):
         self._lender.reconcile()
         with self._lender.store.update(SESSIONS) as sessions:
+            if not self._lender.accepts(self._address):
+                raise Rejected("pair_rejected")
             live = {k: v for k, v in sessions.items() if self._lender.store.held(k)}
             table, self._granted = self._decide(message, terms.reservations(live))
             sessions[self._key]["reservations"] = [
@@ -250,11 +252,10 @@ class Session:
         if pairing.check is None or not pairing.check.done:
             return
         if pairing.check.result:
-            _stop(pairing.process)
-            self._pairings.pop(0)
-            self._set_request(None)
-            self._send("paired", monitor=pairing.monitor)
+            if self._has_approval(pairing):
+                self._complete(pairing)
         elif pairing.process is None:
+            self._lender.note_unpaired(self._address, pairing.monitor)
             if self._has_approval(pairing):
                 pairing.process = self._launch(
                     moonlight.pair_argv(self._address, pairing.port, pairing.pin)
@@ -265,13 +266,23 @@ class Session:
         else:
             pairing.check, pairing.recheck = None, now + _PAIR_RECHECK
 
+    def _complete(self, pairing):
+        _stop(pairing.process)
+        self._pairings.pop(0)
+        self._set_request(None)
+        if self._approved:
+            self._lender.accept(self._address, self._name)
+            self._approved = False  # from here on the list decides, so that revoking counts
+        self._lender.note_paired(self._address, pairing.monitor)
+        self._send("paired", monitor=pairing.monitor)
+
     def _check_paired(self, port):
         address, env = self._address, self._lender.env
         return self._background(lambda: self._is_paired(address, port, env=env))
 
     def _has_approval(self, pairing):
-        """A person accepts once per session; until then, ask on this computer."""
-        if self._approved:
+        """A person accepts a computer once; until then, ask on this computer."""
+        if self._approved or self._lender.accepts(self._address):
             return True
         request = self._lender.store.load(SESSIONS).get(self._key, {}).get("request")
         if request is None:

@@ -4,7 +4,7 @@ from extend_display import Rejected, lender
 from extend_display.desktop import Failed
 from extend_display.lender import SESSIONS, Lender
 
-from .lender_case import Case, KEY, WIDE_ID
+from .lender_case import Case, KEY, OTHER, TALL_ID, WIDE_ID
 
 
 class CommandsTest(Case):
@@ -38,11 +38,71 @@ class CommandsTest(Case):
 
         lender = Lender(self.store, connect=nowhere)
 
-        self.assertEqual(lender.status(), {"monitors": [], "request": None})
+        self.assertEqual(lender.status(), {"monitors": [], "request": None, "known": []})
 
     def test_answering_an_unknown_request_is_refused(self):
         with self.assertRaises(Rejected):
             self.lender.answer("f" * 16, True)
+
+
+class KnownComputersTest(Case):
+    def known(self):
+        return self.lender.status()["known"]
+
+    def session(self, key, address, *monitors):
+        with self.store.update(SESSIONS) as sessions:
+            reservations = [[monitor, 999] for monitor in monitors]
+            sessions[key] = {"name": "laptop", "address": address, "reservations": reservations}
+
+    def test_an_accepted_computer_is_listed_by_an_opaque_id_and_its_name(self):
+        self.lender.accept("192.0.2.7", "laptop")
+
+        (entry,) = self.known()
+
+        self.assertEqual(set(entry), {"id", "name"})
+        self.assertEqual(entry["name"], "laptop")
+        self.assertNotIn("192.0.2.7", entry["id"])
+        self.assertTrue(self.lender.accepts("192.0.2.7"))
+        self.assertFalse(self.lender.accepts("192.0.2.8"))
+
+    def test_revoking_asks_back_only_what_that_computer_uses(self):
+        self.lender.accept("192.0.2.7", "laptop")
+        self.lender.accept("192.0.2.8", "laptop")
+        self.session(KEY, "192.0.2.7", WIDE_ID)
+        self.session(OTHER, "192.0.2.8", TALL_ID)
+
+        self.lender.revoke(self.known()[0]["id"])
+
+        sessions = self.store.load(SESSIONS)
+        self.assertEqual(sessions[KEY]["reclaim"], [WIDE_ID])
+        self.assertNotIn("reclaim", sessions[OTHER])
+        self.assertEqual(len(self.known()), 1)
+        self.assertFalse(self.lender.accepts("192.0.2.7"))
+
+    def test_an_unknown_or_already_revoked_id_is_refused(self):
+        self.lender.accept("192.0.2.7", "laptop")
+        computer = self.known()[0]["id"]
+        self.lender.revoke(computer)
+
+        for ident in (computer, "f" * 16):
+            with self.assertRaises(Rejected) as refused:
+                self.lender.revoke(ident)
+            self.assertEqual(refused.exception.code, "invalid_value")
+
+    def test_losing_a_pairing_it_had_drops_the_acceptance(self):
+        self.lender.accept("192.0.2.7", "laptop")
+        self.lender.note_paired("192.0.2.7", WIDE_ID)
+
+        self.lender.note_unpaired("192.0.2.7", TALL_ID)
+        self.assertTrue(self.lender.accepts("192.0.2.7"))
+        self.lender.note_unpaired("192.0.2.7", WIDE_ID)
+
+        self.assertEqual(self.known(), [])
+
+    def test_a_pairing_does_not_accept_anybody(self):
+        self.lender.note_paired("192.0.2.7", WIDE_ID)
+
+        self.assertEqual(self.known(), [])
 
 
 class CleanupTest(Case):
