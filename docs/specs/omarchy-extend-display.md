@@ -57,7 +57,9 @@ imagen. La interfaz solo usa «presta» y «usa».
 - Varias pantallas prestadas a la vez, de un solo servidor.
 - Conectar y desconectar con un clic o con un atajo, repitiendo la última
   configuración usada con ese servidor.
-- Emparejamiento desde el plugin, sin abrir la web de Sunshine.
+- Emparejamiento desde el plugin, sin abrir la web de Sunshine, y opción de
+  olvidar un equipo emparejado.
+- Documentación con capturas reales, al estilo de los otros plugins del autor.
 - Instalación de todo lo necesario desde el propio plugin, en los dos equipos
   (ver Instalación).
 - Rescate de ventanas al desconectar o si se corta la conexión.
@@ -191,6 +193,16 @@ lo usa y ofrece Recuperar.
 - **Then** las ventanas vuelven a la pantalla principal del cliente y se elimina la virtual
 - **And** el servidor cierra Moonlight sin intervención
 
+### Scenario: el vídeo se para pero la conexión sigue
+- **Given** una pantalla prestada con ventanas y el canal SSH respondiendo
+- **When** deja de llegar vídeo durante más de 10 segundos
+- **Then** las ventanas vuelven a la pantalla principal del cliente, se elimina la virtual y el panel lo explica
+
+### Scenario: monitor ya reservado por otro cliente
+- **Given** un monitor en uso por un cliente
+- **When** otro cliente intenta conectarse a ese mismo monitor
+- **Then** la petición se rechaza diciendo quién lo usa y la primera conexión no se altera
+
 ### Scenario: el servidor recupera su monitor
 - **Given** un monitor en uso por un cliente
 - **When** en el servidor se pulsa Recuperar
@@ -206,6 +218,12 @@ lo usa y ofrece Recuperar.
 - **When** el cliente conecta por primera vez
 - **Then** el servidor pide confirmación en pantalla con el nombre del cliente
 - **And** al aceptar, quedan emparejados sin escribir ningún PIN
+- **And** si nadie acepta en 60 segundos, se cancela sin haber creado ninguna pantalla
+
+### Scenario: olvidar un equipo
+- **Given** dos equipos emparejados
+- **When** se olvida la pareja en cualquiera de los dos
+- **Then** la siguiente conexión vuelve a pedir confirmación en el servidor
 
 ### Scenario: preparar un equipo recién instalado
 - **Given** un cliente sin Sunshine y un servidor accesible por SSH sin Moonlight ni el plugin
@@ -242,10 +260,14 @@ lo usa y ofrece Recuperar.
   un atajo o en los tests.
 - **Reglas puras y con test unitario:** precedencia de ajustes, validación,
   tamaño según giro, posición de las pantallas y reparto de puertos.
-- **Una unidad de usuario de systemd por pantalla** mantiene la sesión. Por eso
-  sobrevive a un reinicio del shell y tiene un único punto de limpieza.
-- **El cliente abre Moonlight en el servidor por SSH** y mantiene esa conexión
-  viva. Si acaba por cualquiera de los dos lados, se limpia todo.
+- **Un supervisor por equipo y conexión**, como unidad de usuario de systemd. La
+  distribución y el rescate de ventanas afectan a todas las pantallas a la vez.
+  Sobrevive a un reinicio del shell, y su limpieza se ejecuta aunque muera de
+  golpe.
+- **Un canal SSH de control por conexión.** Si calla 10 segundos, cada equipo
+  limpia por su cuenta.
+- **La salud del vídeo se vigila aparte del SSH:** que el canal responda no
+  demuestra que haya imagen.
 - **Una instancia de Sunshine por pantalla**, con configuración, identidad y
   credenciales propias en `~/.local/state/extend-display/`. No lee ni escribe en
   `~/.config/sunshine`. Cada una usa una base de puertos separada por 100
