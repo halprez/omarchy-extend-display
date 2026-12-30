@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 
 from extend_display import Rejected, lender
 from extend_display.desktop import Failed
@@ -40,9 +41,16 @@ class CommandsTest(Case):
 
         self.assertEqual(lender.status(), {"monitors": [], "request": None, "known": []})
 
-    def test_answering_an_unknown_request_is_refused(self):
-        with self.assertRaises(Rejected):
+    def test_answering_a_request_that_no_longer_waits_says_it_expired(self):
+        with self.assertRaises(Rejected) as refused:
             self.lender.answer("f" * 16, True)
+
+        self.assertEqual(refused.exception.code, "request_expired")
+
+    def test_a_monitor_whose_mode_cannot_be_lent_is_left_out(self):
+        self.desk.screens[0] = replace(self.desk.screens[0], resolution=(5120, 1440))
+
+        self.assertEqual([m["id"] for m in self.lender.status()["monitors"]], [TALL_ID])
 
 
 class KnownComputersTest(Case):
@@ -158,3 +166,41 @@ class CleanupTest(Case):
         self.desk.place = place
         self.lender.reconcile()
         self.assertEqual(self.desk.screens[0].transform, 0)
+
+    def unplugged_at_cleanup(self):
+        self.dead_session()
+        gone = self.desk.screens.pop(0)
+        self.lender.cleanup(KEY)
+        self.desk.screens.insert(0, gone)
+
+    def test_a_monitor_absent_at_cleanup_is_turned_back_when_it_returns(self):
+        self.unplugged_at_cleanup()
+
+        self.lender.reconcile()
+
+        self.assertEqual(self.desk.screens[0].transform, 0)
+        self.assertEqual(self.store.load(SESSIONS), {})
+
+    def test_status_turns_back_a_returned_monitor(self):
+        self.unplugged_at_cleanup()
+
+        status = self.lender.status()
+
+        self.assertEqual(status["monitors"][0]["settings"]["rotation"], 0)
+        self.assertEqual(self.desk.screens[0].transform, 0)
+
+    def test_a_later_session_inherits_the_original_rotation(self):
+        for rotation in (90, 180):
+            with self.subTest(rotation=rotation):
+                self.unplugged_at_cleanup()
+                self.addCleanup(os.close, self.store.hold(OTHER))
+                with self.store.update(SESSIONS) as sessions:
+                    sessions[OTHER] = {"name": "laptop"}
+
+                self.lender.rotate(OTHER, self.desk.screens[0], rotation)
+                self.lender.reconcile()
+                self.assertEqual(self.desk.screens[0].transform, rotation // 90)
+                self.lender.cleanup(OTHER)
+
+                self.assertEqual(self.desk.screens[0].transform, 0)
+                self.assertEqual(self.store.load(SESSIONS), {})

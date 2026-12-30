@@ -43,29 +43,40 @@ class Lender:
     def hyprland(self):
         return self._graphical()[1]
 
-    def monitors(self):
-        """{id: (Hyprland monitor, Lending)} of every monitor that could be lent."""
+    def monitors(self, *, undoing=()):
+        """{id: (Hyprland monitor, Lending)} of every monitor that could be lent.
+
+        `undoing` names sessions whose rotations are about to be undone.
+        """
         stored = self.store.load(LENDING)
-        return {
-            key: (monitor, terms.lending_of(monitor, stored.get(monitor.description)))
-            for key, monitor in terms.lendable(self.hyprland.monitors()).items()
-        }
+        records = self.store.load(SESSIONS) if undoing else {}
+        found = {}
+        for key, monitor in terms.lendable(self.hyprland.monitors()).items():
+            for session in undoing:
+                monitor = terms.unturned(monitor, records.get(session, {}).get("rotations", {}))
+            lending = terms.lending_of(monitor, stored.get(monitor.description))
+            if terms.can_lend(lending):
+                found[key] = (monitor, lending)
+        return found
 
     def live_sessions(self):
         return {k: v for k, v in self.store.load(SESSIONS).items() if self.store.held(k)}
 
-    def holders(self, *, but=None):
+    def holders(self, *, but=()):
         now = self.clock()
         return {
             r.monitor: r.owner
             for r in terms.reservations(self.live_sessions())
-            if r.expires > now and r.session != but
+            if r.expires > now and r.session not in but
         }
 
     def status(self):
         """The `lend` section of `status --json`."""
         try:
             monitors = self.monitors()
+            if self._owes_one_of({m.description for m, _ in monitors.values()}):
+                self.reconcile()
+                monitors = self.monitors()
         except (Rejected, desktop.Failed):
             monitors = {}
         holders = self.holders()
@@ -139,7 +150,7 @@ class Lender:
         with self.store.update(SESSIONS) as sessions:
             pending = terms.pending_request(sessions, self.clock())
             if pending is None or pending[1]["id"] != request_id:
-                raise Rejected("invalid_value", field="id")
+                raise Rejected("request_expired")
             pending[1]["answer"] = bool(accepted)
 
     def reclaim(self, monitor_id):
@@ -156,6 +167,8 @@ class Lender:
             return
         original, ours = saved
         monitor = self.hyprland.monitor_described(description)
+        if monitor is None and original != ours:
+            return  # unplugged or asleep: still owed when it comes back
         if monitor is not None and monitor.transform == ours:
             self._transform(monitor, original)
         with self.store.update(SESSIONS) as sessions:
@@ -163,13 +176,20 @@ class Lender:
 
     def rotate(self, key, monitor, rotation):
         transform = terms.transform_for(monitor.transform, rotation)
-        if transform == monitor.transform:
-            return
+        description = monitor.description
         with self.store.update(SESSIONS) as sessions:
+            owed = None
+            # What an earlier session could not undo is ours to undo from here on.
+            for other, record in sessions.items():
+                if other != key:
+                    owed = record.get("rotations", {}).pop(description, None) or owed
             rotations = sessions[key].setdefault("rotations", {})
-            original = rotations.get(monitor.description, [monitor.transform])[0]
-            rotations[monitor.description] = [original, transform]
-        self._transform(monitor, transform)
+            mine = rotations.get(description)
+            original = mine[0] if mine else terms.original_transform(monitor.transform, owed)
+            if mine or original != transform:
+                rotations[description] = [original, transform]
+        if transform != monitor.transform:
+            self._transform(monitor, transform)
 
     def reapply_rotations(self, key):
         """Turn again what a Hyprland reload turned back; the saved originals stay."""
@@ -202,6 +222,13 @@ class Lender:
         for key in self.store.load(SESSIONS):
             if not self.store.held(key):
                 self.cleanup(key)
+
+    def _owes_one_of(self, descriptions):
+        """Whether a dead session left one of these monitors rotated."""
+        return any(
+            not self.store.held(key) and descriptions & set(record.get("rotations", {}))
+            for key, record in self.store.load(SESSIONS).items()
+        )
 
     def _acceptances(self):
         return terms.acceptances(self.store.load(KNOWN))

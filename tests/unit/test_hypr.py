@@ -151,7 +151,6 @@ class Commands(unittest.TestCase):
         compositor.move_window("0x1f", monitor="DP-1")
         compositor.move_window("0x1f", workspace=4)
         compositor.fullscreen("0x1f")
-        compositor.close("0x1f")
         selector = 'window = "address:0x1f"'
         self.assertEqual(
             fake.commands,
@@ -173,7 +172,6 @@ class Commands(unittest.TestCase):
                     'hl.dispatch(hl.dsp.window.fullscreen({ mode = "fullscreen", '
                     f'action = "set", {selector} }}))',
                 ],
-                ["eval", f"hl.dispatch(hl.dsp.window.close({{ {selector} }}))"],
             ],
         )
 
@@ -181,7 +179,7 @@ class Commands(unittest.TestCase):
         fake = Fake()
         compositor = hyprland(fake)
         for attempt in (
-            lambda: compositor.close('0x1" })'),
+            lambda: compositor.fullscreen('0x1" })'),
             lambda: compositor.move_window("0x1", monitor="a b"),
             lambda: compositor.move_window("0x1"),
             lambda: compositor.create_output("-x"),
@@ -192,7 +190,7 @@ class Commands(unittest.TestCase):
 
     def test_an_answer_other_than_ok_is_a_failure(self):
         with self.assertRaises(Failed):
-            hyprland(Fake(answer="error: no such window\n")).close("0x1")
+            hyprland(Fake(answer="error: no such window\n")).fullscreen("0x1")
 
 
 class Events(unittest.TestCase):

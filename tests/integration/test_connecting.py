@@ -38,9 +38,21 @@ class OneDisplayTest(Case):
 
     def test_every_sunshine_is_private_and_no_service_of_the_user_is_touched(self):
         self.laptop.connect(WIDE_ID)
+        self.assertEqual(self.laptop.phase, "active")
 
         self.laptop.disconnect()
 
+        self.assertTrue(self.laptop.sunshines)
+        units = [
+            word.removeprefix("--unit=")
+            for argv in self.laptop.ran
+            if argv[0] in ("systemd-run", "systemctl")
+            for word in argv[1:]
+            if word.startswith("--unit=") or word.endswith(".service")
+        ]
+        self.assertTrue(units)
+        for unit in units:
+            self.assertTrue(unit.startswith("extend-display-"), unit)
         for process in self.laptop.sunshines:
             self.assertTrue(process.directory.is_relative_to(self.laptop.store.directory))
             self.assertGreaterEqual(process.port, 48089)
@@ -207,4 +219,54 @@ class PairingTest(Case):
         self.world.run(2)
         self.assertIsNone(self.world.lender.status()["request"])
         self.assertEqual(self.world.lender.status()["known"], [])
+        self.assert_given_back()
+
+
+class RoundedScaleTest(Case):
+    def test_the_layout_follows_the_scale_hyprland_applied(self):
+        place = self.laptop.desktop.place
+
+        def rounded(name, *, scale, **rule):
+            return place(name, scale=1.6 if scale == 1.5 else scale, **rule)
+
+        self.laptop.desktop.place = rounded
+
+        self.laptop.connect(WIDE_ID, scale="1.5", side="left")
+
+        self.assertEqual(self.laptop.desktop.virtual()["EXTD-1"][1], (0, 0))
+        # 1920 / 1.6 wide: the own screen starts right where the display ends.
+        self.assertEqual(self.laptop.desktop.positions()["eDP-1"], (1200, 0))
+
+
+class ReconnectTest(Case):
+    def test_connecting_again_while_the_earlier_session_finishes(self):
+        self.laptop.connect(WIDE_ID, rotation="90")
+        (earlier,) = self.world.live_sessions()
+        finish = earlier.session.finish
+        earlier.session.finish = lambda *args, **kwargs: None  # stuck stopping Moonlight
+        self.laptop.commands.disconnect()
+        self.world.run(until=lambda: not self.laptop.running())
+        self.laptop.commands.connect()
+        self.world.run(3)
+        self.assertEqual(self.laptop.phase, "reserving")
+
+        earlier.session.finish = finish
+        finish()
+        self.world.run(until=lambda: self.laptop.phase in ("active", "idle"))
+
+        self.assertEqual(self.laptop.phase, "active", self.laptop.error)
+
+
+class UnpluggedMonitorTest(Case):
+    def test_the_session_ends_and_the_monitor_is_turned_back_when_it_returns(self):
+        self.laptop.connect(WIDE_ID, rotation="90")
+        gone = self.world.desk.screens.pop(0)
+
+        waited = self.world.run(until=lambda: self.laptop.phase == "idle")
+
+        self.assertLessEqual(waited, 10)
+        self.assertEqual(self.laptop.status()["error"]["code"], "monitor_gone")
+        self.world.desk.screens.insert(0, gone)
+        self.world.lender.status()
+        self.world.run(2)
         self.assert_given_back()

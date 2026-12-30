@@ -110,6 +110,8 @@ class SessionUnit:
             background=Done,
             notify=lambda argv, env: world.notifications.append(argv),
             card_speed=lambda: 1000,
+            which=lambda program: f"/usr/bin/{program}",
+            language=lambda: "en",
         )
 
     def deliver(self):
@@ -143,6 +145,7 @@ class Computer:
         self.screens = Screens(self.store, connect=lambda: self.desktop, sleep=lambda _: None)
         self.connection = self.unit = self.lock = self.key = None
         self.sunshines, self.stopped = [], []
+        self.ran = []  # every command given to systemd and Hyprland
         self.delivered = []  # (computer, PIN) of every PIN a Sunshine was given
         self.environ = {"HOME": "/h", "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-1"}
         self.frozen = False  # Sunshine alive but sending no frames
@@ -202,6 +205,7 @@ class Computer:
     # What systemd and SSH do
 
     def _systemctl(self, argv, **options):
+        self.ran.append(argv)
         if argv[0] == "systemd-run":
             self._start(argv[-1])
         elif argv[0] == "systemctl":

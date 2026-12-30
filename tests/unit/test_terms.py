@@ -99,3 +99,20 @@ class CardSpeedTest(unittest.TestCase):
     def test_is_unknown_without_a_wired_default_route(self):
         self.assertIsNone(self.speed("tun0", "wlan0"))
         self.assertIsNone(self.speed())
+
+
+class OwedRotations(unittest.TestCase):
+    def test_the_original_is_inherited_only_while_the_monitor_is_still_as_owed(self):
+        for current, owed, expected in (
+            (1, (0, 1), 0),  # still as we left it
+            (0, (0, 1), 0),
+            (2, (0, 1), 2),  # somebody turned it since
+            (1, None, 1),
+        ):
+            with self.subTest(current=current, owed=owed):
+                self.assertEqual(terms.original_transform(current, owed), expected)
+
+    def test_a_monitor_is_gone_after_more_than_five_seconds(self):
+        self.assertFalse(terms.monitor_gone(100, 105))
+        self.assertTrue(terms.monitor_gone(100, 105.1))
+

@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 
 from extend_display import Rejected, hypr, protocol
 from extend_display.lender import SESSIONS
@@ -8,6 +9,11 @@ from .lender_case import Case, Done, KEY, OTHER, Process, SESSION, TALL_ID, WIDE
 
 
 ADDRESS = "192.0.2.7"
+ELSEWHERE = "192.0.2.8"
+
+
+def answers(sent):
+    return [m["type"] for m in sent if m["type"] != "heartbeat"]
 
 
 class SessionTest(Case):
@@ -18,10 +24,12 @@ class SessionTest(Case):
         self.paired = False
         self.video = True
         self.card_speed = None
+        self.moonlight = "/usr/bin/moonlight"
+        self.language = "en"
         self.lender.accept(ADDRESS, "laptop")
         self.session = self.start(KEY)
 
-    def start(self, key, sent=None):
+    def start(self, key, sent=None, address=ADDRESS):
         sent = self.sent if sent is None else sent
         case = self
 
@@ -40,7 +48,7 @@ class SessionTest(Case):
         self.addCleanup(os.close, self.store.hold(key))
         return Session(
             key,
-            ADDRESS,
+            address,
             self.lender,
             lambda message: sent.append(protocol.parse(protocol.encode(message))),
             popen=popen,
@@ -49,6 +57,8 @@ class SessionTest(Case):
             background=Done,
             notify=lambda argv, env: self.notified.append(argv),
             card_speed=lambda: self.card_speed,
+            which=lambda program: self.moonlight,
+            language=lambda: self.language,
         )
 
     def say(self, kind, session=None, sid=SESSION, **fields):
@@ -146,7 +156,8 @@ class SessionTest(Case):
         self.hello()
         self.reserve()
         sent = []
-        second = self.start(OTHER, sent)
+        self.lender.accept(ELSEWHERE, "other")
+        second = self.start(OTHER, sent, address=ELSEWHERE)
         self.say("hello", second, "b" * 32, name="other")
 
         self.say(
@@ -386,3 +397,98 @@ class SessionTest(Case):
         self.say("heartbeat", sid="b" * 32, video=[])
 
         self.assert_ended("error", "bad_message")
+
+    def reconnect(self, address=ADDRESS):
+        """The same computer again while its earlier session still holds the monitor."""
+        self.lender.lend(WIDE_ID, "allow_changes", "yes")
+        sent = []
+        second = self.start(OTHER, sent, address=address)
+        self.say("hello", second, "b" * 32, name="laptop")
+        choices = [{"monitor": WIDE_ID, "choices": {}}]
+        self.say("preferences", second, "b" * 32, monitors=choices)
+        self.say("reserve", second, "b" * 32, monitors=choices)
+        return second, sent
+
+    def test_reconnecting_at_once_waits_for_the_earlier_session(self):
+        self.connect(rotation=90)
+
+        second, sent = self.reconnect()
+
+        offered = sent[0]["monitors"][0]
+        self.assertNotIn("holder", offered)
+        self.assertEqual(offered["settings"]["rotation"], 0)  # as it will be given back
+        self.assertEqual(answers(sent), ["offer", "accepted"])
+        self.say("close")
+        second.tick()
+        reserved = next(m for m in sent if m["type"] == "reserved")
+        self.assertEqual(reserved["monitors"][0]["settings"]["rotation"], 0)
+
+    def test_an_earlier_session_that_does_not_finish_is_in_use_after_a_few_seconds(self):
+        self.hello()
+        self.reserve()
+        second, sent = self.reconnect()
+
+        for seconds in (4, 2):
+            self.assertEqual(answers(sent)[-1], "accepted")
+            self.clock.now += seconds
+            second.tick()
+
+        self.assertEqual(sent[-1]["code"], "in_use")
+
+    def test_a_monitor_in_use_that_goes_away_ends_the_session(self):
+        self.connect(rotation=90)
+        gone = self.desk.screens.pop(0)
+
+        self.wait(2)
+        self.wait(4)
+        self.assertFalse(self.session.done)
+        self.wait(2)
+
+        self.assertTrue(self.session.done)
+        self.assertEqual((self.sent[-1]["code"], self.sent[-1]["monitor"]), ("monitor_gone", WIDE_ID))
+        self.desk.screens.insert(0, gone)
+        self.lender.cleanup(KEY)  # the unit's ExecStopPost, or the next reconcile
+        self.assertEqual(self.desk.screens[0].transform, 0)
+
+    def test_a_monitor_that_vanishes_for_a_moment_is_tolerated_and_gets_its_window_back(self):
+        self.connect()
+        gone = self.desk.screens.pop(0)
+        self.wait(2)
+        self.wait(2)
+        self.desk.screens.insert(0, gone)
+        self.desk.move_window("0xa1", monitor="DP-2")
+
+        for _ in range(5):
+            self.wait(2)
+
+        self.assertFalse(self.session.done)
+        self.assertEqual(self.desk.clients[0].monitor, 1)
+
+    def test_without_moonlight_nobody_is_asked(self):
+        self.stranger()
+        self.moonlight = None
+        self.hello()
+
+        self.pair()
+
+        self.assert_ended("error", "no_moonlight")
+        self.assertEqual(self.notified, [])
+
+    def test_the_notification_speaks_the_language_of_this_computer(self):
+        self.stranger()
+        self.language = "es"
+        self.say("hello", name="<b>laptop</b>")
+
+        self.pair()
+
+        self.assertTrue(
+            self.notified[0][-1].startswith("&lt;b&gt;laptop&lt;/b&gt; quiere usar tus pantallas.")
+        )
+
+    def test_a_monitor_whose_mode_cannot_be_lent_is_left_out_of_the_offer(self):
+        wide = self.desk.screens[0]
+        self.desk.screens[0] = replace(wide, resolution=(5120, 1440))
+
+        self.hello()
+
+        self.assertEqual([m["monitor"] for m in self.last("offer")["monitors"]], [TALL_ID])

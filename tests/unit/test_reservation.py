@@ -1,7 +1,7 @@
 import unittest
 
 from extend_display import Rejected
-from extend_display.reservation import TTL, Lending, decide, release, renew
+from extend_display.reservation import TTL, Lending, decide, renew
 from extend_display.settings import Monitor, Overrides
 
 MONITOR = Monitor((1920, 1080), 0, 1, 60.0, ((1920, 1080, 60.0),))
@@ -78,11 +78,6 @@ class Lifetime(unittest.TestCase):
     def test_renew_does_not_revive_expired_ones(self):
         table, _ = reserve((), "open")
         self.assertEqual(renew(table, "s1", now=TTL), ())
-
-    def test_release(self):
-        table, _ = reserve((), "open")
-        self.assertEqual(release(table, "s2"), table)
-        self.assertEqual(release(table, "s1"), ())
 
 
 if __name__ == "__main__":

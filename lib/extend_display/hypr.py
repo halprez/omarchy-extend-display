@@ -131,9 +131,6 @@ class Hyprland:
     def fullscreen(self, address):
         self._dispatch("fullscreen", f'mode = "fullscreen", action = "set", {_selector(address)}')
 
-    def close(self, address):
-        self._dispatch("close", _selector(address))
-
     def events(self, connect=None):
         """(name, data) of every event until Hyprland closes the socket.
 

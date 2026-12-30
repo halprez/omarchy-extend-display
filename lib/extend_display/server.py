@@ -10,6 +10,7 @@ import os
 import queue
 import re
 import secrets
+import signal
 import sys
 import threading
 from pathlib import Path
@@ -24,22 +25,6 @@ _UNIT = "extend-display-lend-{}.service"
 _KEY = re.compile(r"[0-9a-f]{16}")
 
 log = logging.getLogger(__name__)
-
-
-def lend_status():
-    return Lender().status()
-
-
-def lend(monitor_id, key, value):
-    Lender().lend(monitor_id, key, value)
-
-
-def answer(request_id, accepted):
-    Lender().answer(request_id, accepted)
-
-
-def reclaim(monitor_id):
-    Lender().reclaim(monitor_id)
 
 
 def supervised_argv(key, environ, *, python=sys.executable):
@@ -125,12 +110,15 @@ def _run_session(key):
     channel = peer.Channel(*_claim_streams(lender.store))
     lender.store.hold(key)
     session = Session(key, peer.client_address(os.environ), lender, channel.send)
-    inbox = queue.Queue()
+    inbox = queue.SimpleQueue()  # safe to feed from a signal handler
+    signal.signal(signal.SIGTERM, lambda *_: inbox.put(None))  # as the end of input
     for target, source in ((_read, channel), (_watch_reloads, lender)):
         threading.Thread(target=target, args=(source, inbox), daemon=True).start()
     while not session.done:
         try:
             _deliver(session, inbox.get(timeout=_TICK))
+            if not inbox.empty():
+                continue  # silence is only judged once everything read is handled
         except queue.Empty:
             pass
         session.tick()

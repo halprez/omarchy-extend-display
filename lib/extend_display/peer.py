@@ -1,9 +1,7 @@
-"""The other computer: the SSH control channel and the link that leads to it."""
+"""The other computer: the SSH control channel and its address."""
 
 import ipaddress
-import json
 import re
-from pathlib import Path
 
 from . import Rejected
 from .desktop import Failed, run
@@ -92,19 +90,3 @@ def address_of(destination, *, run=run):
         raise Failed("the host has no address")
     return answers[0]
 
-
-def link_speed(address, *, run=run, sys=Path("/sys/class/net")):
-    """Mb/s of the local network card that routes to `address`, or None if unknown.
-
-    Virtual interfaces (VPN, bridge) report made-up speeds, and Wi-Fi none.
-    """
-    address = str(ipaddress.ip_address(address))
-    try:
-        (route,) = json.loads(run(["ip", "-j", "route", "get", address]))
-        device = sys / Path(route["dev"]).name
-        if not (device / "device").exists():
-            return None
-        speed = int((device / "speed").read_text())
-    except (Failed, OSError, ValueError, KeyError, TypeError):
-        return None
-    return speed if speed > 0 else None

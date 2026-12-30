@@ -3,10 +3,12 @@
 import json
 import re
 import unicodedata
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from . import Rejected, desktop, protocol, reservation, settings, state
+
+GONE_TIMEOUT = 5  # seconds; some monitors vanish for a moment when they sleep
 
 _RESOLUTION = re.compile(r"(\d{1,5})x(\d{1,5})")
 
@@ -51,6 +53,15 @@ def lending_of(monitor, entry):
     )
 
 
+def can_lend(lending):
+    """Whether a virtual display can be made like this monitor is used now."""
+    try:
+        view(lending)
+    except Rejected:
+        return False
+    return True
+
+
 def view(lending):
     """What both the offer and `status` say about a monitor."""
     effective = settings.resolve(
@@ -93,6 +104,24 @@ def can_reapply(current, original, ours):
     return current in (original, ours)
 
 
+def original_transform(current, owed):
+    """Where to turn back a monitor about to be rotated; `owed` is (original, ours)."""
+    if owed and can_reapply(current, *owed):
+        return owed[0]
+    return current
+
+
+def unturned(monitor, rotations):
+    """The monitor as it will be once these rotations of ours are undone."""
+    original, ours = rotations.get(monitor.description, (None, None))
+    return replace(monitor, transform=original) if monitor.transform == ours else monitor
+
+
+def monitor_gone(since, now):
+    """Whether a monitor missing since `since` is not coming back."""
+    return now - since > GONE_TIMEOUT
+
+
 def pending_request(sessions, now):
     """(session key, request) waiting longest for an answer, or None."""
     waiting = [
@@ -126,8 +155,7 @@ def reservations(sessions):
 def card_speed(*, run=desktop.run, sys_net=Path("/sys/class/net")):
     """Mb/s of the wired network card behind the default route, or None.
 
-    Unlike `peer.link_speed` it does not follow the route to the other computer,
-    which over a VPN ends in a virtual interface.
+    Not the route to the other computer: over a VPN it ends in a virtual interface.
     """
     try:
         routes = json.loads(run(["ip", "-j", "route", "show", "default"]))

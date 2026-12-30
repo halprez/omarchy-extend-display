@@ -3,6 +3,7 @@
 import html
 import logging
 import secrets
+import shutil
 import socket
 import subprocess
 
@@ -10,9 +11,11 @@ from . import Rejected, desktop, geometry, moonlight, protocol, reservation, set
 from . import session as phases
 from .background import Task
 from .lender import SESSIONS
+from .setup_texts import language, text
 
 HEARTBEAT = 2
 _PAIR_RECHECK = 1
+_RECONNECT_WAIT = 5  # less than the borrower's deadline for a reply
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +28,7 @@ class _Display:
         self.shown = False
         self.last_video = None
         self.arriving = False
+        self.gone_since = None
 
 
 class _Pairing:
@@ -53,6 +57,8 @@ class Session:
         background=Task,
         notify=desktop.run,
         card_speed=terms.card_speed,
+        which=shutil.which,
+        language=language,
     ):
         self.done = False
         self._key = key
@@ -65,6 +71,9 @@ class Session:
         self._background = background
         self._notify = notify
         self._card_speed = card_speed
+        self._which = which
+        self._language = language
+        self._reservation = None  # (message, deadline) not decided yet
         self._session = None
         self._name = None
         self._last_heard = lender.clock()
@@ -106,7 +115,14 @@ class Session:
             if phases.link_lost(self._last_heard, self._lender.clock()):
                 self.finish("link_lost")
                 return
-            for step in (self._obey_reclaim, self._pair, self._place_windows, self._beat):
+            steps = (
+                self._obey_reclaim,
+                self._decide_reservation,
+                self._pair,
+                self._place_windows,
+                self._beat,
+            )
+            for step in steps:
                 if not self.done:
                     step()
         except Exception as error:
@@ -162,7 +178,8 @@ class Session:
         elif kind == "pair":
             self._queue_pairing(message)
         elif kind == "reserve" and not self._displays:
-            self._reserve(message)
+            self._reservation = (message, self._lender.clock() + _RECONNECT_WAIT)
+            self._decide_reservation()
         elif kind == "show" and not self._displays:
             self._show(message)
         elif kind != "heartbeat":
@@ -175,9 +192,10 @@ class Session:
             self._lender.forget(self._address)
         with self._lender.store.update(SESSIONS) as sessions:
             sessions[self._key] = {"name": self._name, "address": self._address}
-        holders = self._lender.holders(but=self._key)
+        own = self._earlier_sessions()
+        holders = self._lender.holders(but={self._key, *own})
         offered = []
-        for key, (monitor, lending) in self._lender.monitors().items():
+        for key, (monitor, lending) in self._lender.monitors(undoing=own).items():
             if lending.lent:
                 offer = {
                     "monitor": key,
@@ -192,8 +210,15 @@ class Session:
         link = {} if speed is None else {"link_speed": speed}
         self._send("offer", name=name, monitors=offered[: protocol.MAX_MONITORS], **link)
 
-    def _decide(self, message, table):
-        monitors = self._lender.monitors()
+    def _earlier_sessions(self):
+        """Live sessions of this same computer: it does not hold anything against itself."""
+        return {
+            key
+            for key, record in self._lender.live_sessions().items()
+            if key != self._key and record.get("address") == self._address
+        }
+
+    def _decide(self, message, table, monitors):
         requested = [
             (item["monitor"], settings.Overrides(**item["choices"])) for item in message["monitors"]
         ]
@@ -209,16 +234,32 @@ class Session:
         return table, granted
 
     def _accept(self, message):
-        _, granted = self._decide(message, terms.reservations(self._lender.live_sessions()))
+        own = self._earlier_sessions()
+        live = self._lender.live_sessions()
+        others = {k: v for k, v in live.items() if k not in own}
+        monitors = self._lender.monitors(undoing=own)
+        _, granted = self._decide(message, terms.reservations(others), monitors)
         self._send("accepted", monitors=_effective(granted))
 
-    def _reserve(self, message):
+    def _decide_reservation(self):
+        """Reserve now, unless an earlier session of this computer is still finishing."""
+        if self._reservation is None:
+            return
+        message, deadline = self._reservation
+        if self._lender.clock() < deadline:
+            own = self._earlier_sessions()
+            held = self._lender.holders(but=set(self._lender.live_sessions()) - own)
+            if any(item["monitor"] in held for item in message["monitors"]):
+                return
+        self._reservation = None
         self._lender.reconcile()
         with self._lender.store.update(SESSIONS) as sessions:
             if not self._lender.accepts(self._address):
                 raise Rejected("pair_rejected")
             live = {k: v for k, v in sessions.items() if self._lender.store.held(k)}
-            table, self._granted = self._decide(message, terms.reservations(live))
+            table, self._granted = self._decide(
+                message, terms.reservations(live), self._lender.monitors()
+            )
             sessions[self._key]["reservations"] = [
                 [r.monitor, r.expires] for r in table if r.session == self._key
             ]
@@ -228,6 +269,8 @@ class Session:
         found = self._lender.monitors().get(message["monitor"])
         if found is None or not found[1].lent:
             raise Rejected("not_lent", monitor=message["monitor"])
+        if not self._which("moonlight"):  # before anyone is asked to accept
+            raise Rejected("no_moonlight")
         if len(self._pairings) >= protocol.MAX_MONITORS:
             raise Rejected("bad_message")
         deadline = self._lender.clock() + phases.PAIR_TIMEOUT
@@ -297,7 +340,7 @@ class Session:
 
     def _announce_request(self):
         # Notification servers read markup in the body.
-        body = f"{html.escape(self._name)} wants to pair. Answer in the Extend Display panel."
+        body = text(self._language(), "pair_request", html.escape(self._name))
         argv = ["notify-send", "--app-name=Extend Display", "--expire-time=60000", "--"]
         try:
             self._notify([*argv, "Extend Display", body], env=self._lender.env)
@@ -396,6 +439,9 @@ class Session:
         if self._session is None or now < self._next_beat:
             return
         self._next_beat = now + HEARTBEAT
+        self._watch_monitors(now)
+        if self.done:
+            return
         for key, display in self._displays.items():
             if not display.shown:
                 continue
@@ -410,6 +456,23 @@ class Session:
                 return
         self._renew(now)
         self._send("heartbeat", video=[k for k, d in self._displays.items() if d.arriving])
+
+    def _watch_monitors(self, now):
+        for key, display in self._displays.items():
+            try:
+                present = self._lender.hyprland.monitor_described(display.description)
+                if present is None:
+                    if display.gone_since is None:
+                        display.gone_since = now
+                    elif terms.monitor_gone(display.gone_since, now):
+                        self.finish("monitor_gone", kind="error", monitor=key)
+                        return
+                elif display.gone_since is not None:
+                    display.gone_since = None
+                    if display.shown:  # Hyprland moved the window elsewhere meanwhile
+                        self._place(display)
+            except desktop.Failed:
+                log.warning("hyprland did not answer while looking for a monitor")
 
     def _renew(self, now):
         if not self._granted:

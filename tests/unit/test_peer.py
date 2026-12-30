@@ -1,7 +1,5 @@
 import io
-import tempfile
 import unittest
-from pathlib import Path
 
 from extend_display import Rejected
 from extend_display.desktop import Failed
@@ -10,7 +8,6 @@ from extend_display.peer import (
     Channel,
     address_of,
     client_address,
-    link_speed,
     ssh_argv,
 )
 from extend_display.protocol import MAX_LINE
@@ -83,31 +80,3 @@ class Addresses(unittest.TestCase):
             return "192.0.2.7 STREAM desk.lan\n"
 
         self.assertEqual(address_of("desk", run=run), "192.0.2.7")
-
-
-class LinkSpeed(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.sys = Path(directory.name)
-
-    def speed(self, *, physical=True, speed="1000"):
-        interface = self.sys / "eth0"
-        interface.mkdir()
-        if physical:
-            (interface / "device").mkdir()
-        if speed is not None:
-            (interface / "speed").write_text(f"{speed}\n")
-        return link_speed("192.0.2.7", run=lambda argv: '[{"dev":"eth0"}]', sys=self.sys)
-
-    def test_of_the_card_on_the_route(self):
-        self.assertEqual(self.speed(speed="100"), 100)
-
-    def test_unknown_for_a_virtual_interface(self):
-        self.assertIsNone(self.speed(physical=False, speed="10"))
-
-    def test_unknown_when_the_card_reports_none(self):
-        self.assertIsNone(self.speed(speed=None))
-
-    def test_unknown_when_down(self):
-        self.assertIsNone(self.speed(speed="-1"))

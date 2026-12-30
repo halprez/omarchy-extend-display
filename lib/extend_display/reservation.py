@@ -61,10 +61,6 @@ def renew(current, session, now):
     )
 
 
-def release(current, session):
-    return tuple(r for r in current if r.session != session)
-
-
 def _settings(monitor, lending, choices):
     try:
         return resolve(
