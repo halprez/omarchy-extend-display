@@ -248,6 +248,20 @@ class ScreensTest(unittest.TestCase):
         self.assertEqual(self.desktop.positions(), {"eDP-1": (0, 0), "DP-7": (1920, 0)})
         self.assertEqual(self.store.load(DESKTOP), {})
 
+    def test_its_old_position_survives_displays_that_cannot_be_created(self):
+        self.plug("DP-7", 1920)
+        self.create()
+        gone = self.unplug("DP-7")
+        self.screens.cleanup(KEY)
+        self.desktop.screens.append(gone)
+
+        self.desktop.broken = {"create_output"}
+        with self.assertRaises(Failed):
+            self.create()
+        self.screens.cleanup(KEY)
+
+        self.assertEqual(self.desktop.positions()["DP-7"], (1920, 0))
+
     def test_reconciling_leaves_what_a_connection_that_just_started_owes(self):
         self.plug("DP-7", 1920)
         self.create()

@@ -136,7 +136,7 @@ if one is chosen; `remove` runs Remove.
 
 `use.error` stays until the next connection. It also goes when another computer is chosen (with
 `server` or in Prepare) and on `forget`; reading an offer with `server` or `refresh` drops
-`unreachable`, `bad_version` and `no_moonlight`.
+`unreachable` and `bad_version`, and Prepare drops `no_moonlight` once Moonlight is there.
 
 The logical size of a virtual display, for the scale drawing, is `resolution` with width and
 height swapped at 90 or 270 degrees, divided by `scale`.

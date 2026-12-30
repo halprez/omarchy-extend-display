@@ -173,6 +173,8 @@ class Setup:
         steps = plan_changes(facts)
         if not steps:
             self._remember(host, route)
+            if host:
+                self._moonlight_is_there(host)
             self._say("nothing")
             return self._finish(host, lends)
         self._show(steps, host, route)
@@ -180,6 +182,8 @@ class Setup:
             self._say("cancelled")
             return 0
         self._remember(host, route)
+        if found.get("peer_moonlight"):
+            self._moonlight_is_there(host)
         for step in steps:
             if step not in _FIREWALL:
                 self._apply(step, host)
@@ -334,7 +338,7 @@ class Setup:
             self._mark(host, added, True)  # before, in case the run is interrupted
         if self._remote(host, step) == 0:
             if step == "peer_moonlight":
-                self._note(host, no_moonlight=False)
+                self._moonlight_is_there(host)
             return
         there = self._probe(host)
         if step == "peer_plugin":
@@ -347,6 +351,10 @@ class Setup:
             self._mark(host, added, False)
         self._say("failed")
         raise _Stop
+
+    def _moonlight_is_there(self, host):
+        self._note(host, no_moonlight=False)
+        connection.clear_error(self.store, only={"no_moonlight"})
 
     def _install(self, program):
         package = _PACKAGES[program]

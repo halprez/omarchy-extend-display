@@ -96,7 +96,8 @@ Column {
     view: root.view
     width: parent.width
     // Only once an offer could be read.
-    visible: root.server !== null && root.monitors.length === 0 && !root.reading && root.view.error === null
+    visible: root.server !== null && root.monitors.length === 0 && !root.reading
+             && (root.view.error === null || root.view.error.code === "reclaimed")
              && root.view.missing.indexOf("plugin") < 0 && root.view.missing.indexOf("ssh") < 0
     text: root.server ? view.t("use.nothingLent").arg(root.server.name) : ""
   }

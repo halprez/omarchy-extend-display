@@ -117,7 +117,7 @@ class Screens:
         main = next((m for m in own if m.focused), own[0])
         later = earlier.get("later", {})
         before = {  # one may have come back where an earlier connection left it
-            m.name: list(original_position(m.position, later.pop(m.name, None))) for m in own
+            m.name: list(original_position(m.position, later.get(m.name))) for m in own
         }
         record = {
             "key": key,

@@ -311,7 +311,7 @@ class CommandsTest(unittest.TestCase):
         for code, left in (
             ("unreachable", None),
             ("bad_version", None),
-            ("no_moonlight", None),
+            ("no_moonlight", "no_moonlight"),  # an offer says nothing about it
             ("show_timeout", "show_timeout"),
             ("pair_rejected", "pair_rejected"),
         ):
@@ -322,6 +322,17 @@ class CommandsTest(unittest.TestCase):
                     getattr(self.commands, command)(*arguments)
 
                     self.assertEqual(self.error_code(), left)
+
+    def test_reading_an_offer_leaves_the_record_of_a_live_connection(self):
+        self.failed_connection("unreachable")
+        key = "0" * 16
+        self.store.hold(key)
+        with self.store.update(CONNECTION) as record:
+            record["phase"] = "active"
+
+        self.commands.refresh()
+
+        self.assertEqual(self.store.load(CONNECTION)["key"], key)
 
     def test_an_offer_that_cannot_be_read_leaves_the_error(self):
         self.failed_connection("unreachable")

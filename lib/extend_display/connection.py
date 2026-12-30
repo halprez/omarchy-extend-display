@@ -20,8 +20,7 @@ from .screens import Display
 CONNECTION = "connection"
 HEARTBEAT = 2
 STARTUP = 5  # seconds the supervisor has to take its lock
-# Errors a later offer makes stale: it disproves the first two; Prepare fixes the last.
-_STALE_AFTER_AN_OFFER = frozenset({"unreachable", "bad_version", "no_moonlight"})
+DISPROVED_BY_AN_OFFER = frozenset({"unreachable", "bad_version"})
 _PIN_RETRY = 1
 _PORT_PATIENCE = 5  # seconds a UDP socket has to leave a screen's port
 
@@ -45,13 +44,14 @@ def is_alive(store, clock=time.monotonic):
     return store.held(record["key"]) or starting
 
 
-def stale_after_an_offer(error):
-    """Whether this stored error no longer holds once an offer has been read."""
-    return bool(error) and error["code"] in _STALE_AFTER_AN_OFFER
+def clear_error(store, clock=time.monotonic, *, only=None):
+    """Forget how the last connection ended; a live one keeps its record.
 
-
-def clear_error(store, clock=time.monotonic):
-    """Forget how the last connection ended; a live one keeps its record."""
+    With `only`, just if it ended with one of these codes.
+    """
+    error = store.load(CONNECTION).get("error")
+    if only is not None and not (error and error["code"] in only):
+        return
     if not is_alive(store, clock):
         store.save(CONNECTION, {})
 

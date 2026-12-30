@@ -177,8 +177,7 @@ class Commands:
 
     def _refresh(self, host):
         self.borrower.save_offer(host, self._read_offer(host))
-        if connection.stale_after_an_offer(self.store.load(connection.CONNECTION).get("error")):
-            connection.clear_error(self.store, self._clock)
+        connection.clear_error(self.store, self._clock, only=connection.DISPROVED_BY_AN_OFFER)
 
     def _alive(self):
         return connection.is_alive(self.store, self._clock)

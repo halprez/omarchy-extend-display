@@ -102,7 +102,7 @@
   "error.link_lost": "Se ha perdido la conexión. Tus ventanas han vuelto aquí. Revisa la red y vuelve a conectar.",
   "error.video_lost": "Ha dejado de llegar la imagen. Tus ventanas han vuelto aquí. Vuelve a conectar.",
   "error.reclaimed": "El otro equipo ha recuperado la pantalla «{monitor}» y se ha cortado la conexión. Tus ventanas han vuelto aquí. Si usas más pantallas, quita esa y vuelve a conectar.",
-  "error.reclaimedUnlisted": "El otro equipo ha recuperado una de sus pantallas y se ha cortado la conexión. Tus ventanas han vuelto aquí. Vuelve a consultar antes de conectar otra vez.",
+  "error.reclaimedUnlisted": "El otro equipo ha recuperado una de sus pantallas y se ha cortado la conexión. Tus ventanas han vuelto aquí. Esa pantalla ya no está en la lista.",
   "error.monitor_gone": "Se ha desenchufado una pantalla en el otro equipo. Tus ventanas han vuelto aquí. Vuelve a consultar y conecta otra vez.",
   "error.no_moonlight": "En el otro equipo falta Moonlight, para mostrar la imagen. Instálalo con Preparar.",
   "error.unreachable": "El otro equipo no responde, o puede que le falte este plugin. Comprueba que está encendido y que puedes entrar por SSH, o usa Preparar.",

@@ -466,6 +466,15 @@ class SessionTest(Case):
         self.assertFalse(self.session.done)
         self.assertEqual(self.desk.clients[0].monitor, 1)
 
+    def test_two_monitors_that_cannot_be_told_apart_end_it(self):
+        self.connect()
+        self.desk.screens.append(replace(self.desk.screens[0], name="DP-9", id=9))
+
+        for _ in range(5):
+            self.wait(2)
+
+        self.assertEqual(self.sent[-1]["code"], "monitor_gone")
+
     def test_each_absence_of_a_monitor_is_timed_on_its_own(self):
         self.connect()
 

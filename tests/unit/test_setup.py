@@ -358,6 +358,37 @@ class PrepareTest(Case):
         self.assertEqual(self.setup_run().prepare(), 1)
         self.assertEqual(self.missing(), ["moonlight"])
 
+    def test_the_missing_moonlight_error_goes_once_it_is_there(self):
+        for installed in (False, True):
+            with self.subTest(already_installed=installed):
+                self.choose()
+                self.world.here.add("sunshine")
+                self.world.there = {"omarchy", "plugin"} | ({"moonlight"} if installed else set())
+                Borrower(self.store).save_offer("desk", offer())
+                self.ufw_conf.write_text("ENABLED=no\n")
+                record = {"key": "0" * 16, "host": "desk", "phase": "idle"}
+                self.store.save(CONNECTION, {**record, "error": error_of("no_moonlight")})
+
+                self.world.fail = {"peer_moonlight"}
+                if not installed:
+                    self.setup_run().prepare()
+                    self.assertEqual(self.store.load(CONNECTION)["error"]["code"], "no_moonlight")
+                self.world.fail = set()
+                self.assertEqual(self.setup_run().prepare(), 0)
+
+                self.assertEqual(self.store.load(CONNECTION), {})
+
+    def test_that_error_also_goes_when_only_something_else_was_missing(self):
+        self.choose()
+        self.world.there |= {"plugin", "moonlight"}
+        record = {"key": "0" * 16, "host": "desk", "phase": "idle"}
+        self.store.save(CONNECTION, {**record, "error": error_of("no_moonlight")})
+
+        self.assertEqual(self.setup_run().prepare(), 0)
+
+        self.assertIn(["omarchy-pkg-add", "sunshine"], self.changes())
+        self.assertEqual(self.store.load(CONNECTION), {})
+
     def test_an_incompatible_plugin_is_updated(self):
         self.choose()
         self.world.there |= {"plugin", "moonlight"}
