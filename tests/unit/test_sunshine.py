@@ -1,11 +1,13 @@
 import json
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from extend_display.desktop import Failed
-from extend_display.sunshine import Api, Instance, check_version
+from extend_display.sunshine import Api, Instance, check_version, stop
 
 
 class Sunshine:
@@ -158,6 +160,16 @@ class Pairing(InstanceTest):
         server = Sunshine()
         self.api(server).unpair()
         self.assertEqual(server.requests[-1][:2], ("POST", "/api/clients/unpair-all"))
+
+
+class Stop(unittest.TestCase):
+    def test_a_process_that_will_not_end_is_killed(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired("sunshine", 3), 0]
+        stop(process)
+        process.terminate.assert_called_once()
+        process.kill.assert_called_once()
 
 
 class Version(unittest.TestCase):

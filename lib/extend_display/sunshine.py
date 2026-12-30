@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import ssl
+import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -31,6 +32,18 @@ def check_version(run=run):
     found = re.search(r"Sunshine version: (\d+)\.(\d+)", run(["sunshine", "--version"]))
     if found is None or (int(found[1]), int(found[2])) < MIN_VERSION:
         raise Failed("this Sunshine version is not supported")
+
+
+def stop(process):
+    """End a Sunshine process started by us; nothing to do if it already ended."""
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(3)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
 
 
 class Instance:

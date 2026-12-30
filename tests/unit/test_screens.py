@@ -1,0 +1,185 @@
+import os
+import tempfile
+import unittest
+from dataclasses import replace
+
+from extend_display import geometry, hypr
+from extend_display.desktop import Failed
+from extend_display.screens import (
+    DESKTOP,
+    Display,
+    Screens,
+    can_restore,
+    plan,
+    stray_windows,
+)
+from extend_display.state import Store
+
+from .borrower_case import Desktop
+
+KEY = "1" * 16
+RIGHT = Display("EXTD-1", (1920, 1080), 1, 60, "right")
+LEFT = Display("EXTD-2", (1080, 1920), 1, 60, "left")
+
+
+class RulesTest(unittest.TestCase):
+    def test_the_layout_starts_at_zero_with_each_display_on_its_side(self):
+        own = [geometry.Rect("eDP-1", 0, 0, 1920, 1080)]
+
+        self.assertEqual(
+            plan(own, [RIGHT, LEFT]),
+            {"eDP-1": (1080, 0), "EXTD-1": (3000, 0), "EXTD-2": (0, 0)},
+        )
+
+    def test_only_a_position_we_changed_and_nobody_else_did_is_restored(self):
+        before, ours, theirs = (0, 0), (1080, 0), (5, 5)
+        for current, recorded, expected in (
+            (ours, ours, True),
+            (before, ours, True),  # screen off: Hyprland still says the old one
+            (theirs, ours, False),
+            (before, before, False),
+        ):
+            with self.subTest(current=current, ours=recorded):
+                self.assertEqual(can_restore(current, before, recorded), expected)
+
+    def test_windows_in_special_workspaces_are_left_there(self):
+        windows = [
+            hypr.Window("0x1", 1, "a", 2, 1, False),
+            hypr.Window("0x2", 1, "minimized", 2, None, False),
+            hypr.Window("0x3", 1, "own", 1, 1, False),
+        ]
+
+        self.assertEqual([w.address for w in stray_windows(windows, {2})], ["0x1"])
+
+
+class ScreensTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.store = Store(directory.name)
+        self.desktop = Desktop()
+        self.screens = Screens(self.store, connect=lambda: self.desktop, sleep=lambda _: None)
+
+    def create(self, *displays):
+        self.screens.create(KEY, displays or (LEFT,))
+
+    def test_displays_are_created_and_laid_out(self):
+        self.create(RIGHT, LEFT)
+
+        self.assertEqual(
+            self.desktop.positions(), {"eDP-1": (1080, 0), "EXTD-1": (3000, 0), "EXTD-2": (0, 0)}
+        )
+
+    def test_cleanup_brings_windows_back_before_removing_and_restores(self):
+        self.create()
+        self.desktop.open("0xa", "EXTD-2")
+        self.desktop.open("0xb", "EXTD-2")
+        self.desktop.log.clear()
+
+        self.screens.cleanup(KEY, lambda: self.desktop.log.append(("streams",)))
+
+        kinds = [entry[0] for entry in self.desktop.log]
+        self.assertEqual(kinds, ["move", "move", "streams", "remove", "place"])
+        self.assertEqual((self.desktop.on("0xa"), self.desktop.on("0xb")), ("eDP-1", "eDP-1"))
+        self.assertEqual(self.desktop.positions(), {"eDP-1": (0, 0)})
+        self.assertEqual(self.store.load(DESKTOP), {})
+
+    def test_a_window_appearing_during_the_rescue_is_brought_back_too(self):
+        self.create()
+        self.desktop.open("0xa", "EXTD-2")
+        move = self.desktop.move_window
+
+        def and_another(address, **target):
+            move(address, **target)
+            if address == "0xa":
+                self.desktop.open("0xb", "EXTD-2")
+
+        self.desktop.move_window = and_another
+
+        self.screens.cleanup(KEY)
+
+        self.assertEqual(self.desktop.on("0xb"), "eDP-1")
+
+    def test_every_step_runs_even_when_others_fail(self):
+        for broken in ("move_window", "remove_output", "place"):
+            with self.subTest(broken):
+                self.setUp()
+                self.create()
+                self.desktop.open("0xa", "EXTD-2")
+                self.desktop.broken = {broken}
+                stopped = []
+
+                with self.assertLogs("extend_display.screens", "ERROR"):
+                    self.screens.cleanup(KEY, lambda: stopped.append(True))
+
+                self.assertEqual(stopped, [True])
+                names = list(self.desktop.positions())
+                self.assertEqual("EXTD-2" in names, broken == "remove_output")
+
+    def test_what_could_not_be_undone_stays_recorded_for_later(self):
+        self.create()
+        self.desktop.broken = {"remove_output"}
+        with self.assertLogs("extend_display.screens", "ERROR"):
+            self.screens.cleanup(KEY)
+        self.desktop.broken = set()
+
+        self.screens.reconcile()
+
+        self.assertEqual(list(self.desktop.positions()), ["eDP-1"])
+        self.assertEqual(self.store.load(DESKTOP), {})
+
+    def test_a_screen_that_is_off_stops_neither_connecting_nor_cleanup(self):
+        self.desktop.screen_off = True
+
+        self.create()
+        self.screens.cleanup(KEY)
+
+        self.assertEqual(self.desktop.log[-1], ("place", "eDP-1", (0, 0)))
+        self.assertEqual(self.store.load(DESKTOP), {})
+
+    def test_a_position_changed_by_the_user_is_left_alone(self):
+        self.create()
+        self.desktop.screens = [
+            replace(m, position=(7, 7)) if m.name == "eDP-1" else m for m in self.desktop.screens
+        ]
+
+        self.screens.cleanup(KEY)
+
+        self.assertEqual(self.desktop.positions(), {"eDP-1": (7, 7)})
+
+    def test_a_reload_is_answered_with_the_same_layout(self):
+        self.create()
+        expected = self.desktop.positions()
+        self.desktop.screens = [replace(m, position=(0, 0)) for m in self.desktop.screens]
+
+        self.screens.apply(KEY)
+
+        self.assertEqual(self.desktop.positions(), expected)
+
+    def test_another_connection_cannot_undo_this_one(self):
+        self.create()
+
+        self.screens.cleanup("2" * 16)
+
+        self.assertIn("EXTD-2", self.desktop.positions())
+
+    def test_leftovers_of_a_dead_connection_are_reconciled_but_not_a_live_one(self):
+        self.create()
+        alive = self.store.hold(KEY)
+
+        self.screens.reconcile()
+        self.assertIn("EXTD-2", self.desktop.positions())
+
+        os.close(alive)
+        self.screens.reconcile()
+        self.assertEqual(list(self.desktop.positions()), ["eDP-1"])
+
+    def test_nothing_is_created_over_an_unrestored_layout(self):
+        self.create()
+
+        with self.assertRaises(Failed):
+            self.create()
+
+
+if __name__ == "__main__":
+    unittest.main()

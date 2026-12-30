@@ -52,7 +52,7 @@ class Store:
     def hold(self, name):
         """Mark this process as alive under `name` until it ends, however it ends."""
         descriptor = self._open(self.directory / f"{name}.alive")
-        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(descriptor, fcntl.LOCK_EX)  # waits out a `held` looking at it
         return descriptor
 
     def held(self, name):
@@ -61,7 +61,8 @@ class Store:
         except OSError:
             return False
         try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # Shared, so that two readers never take each other for the holder.
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except OSError:
             return True
         finally:

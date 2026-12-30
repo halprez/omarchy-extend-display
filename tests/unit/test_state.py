@@ -1,6 +1,8 @@
+import fcntl
 import os
 import stat
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -52,6 +54,16 @@ class StoreTest(unittest.TestCase):
 
         os.close(descriptor)
         self.assertFalse(self.store.held("k"))
+
+    def test_holding_waits_out_a_reader_that_is_looking(self):
+        os.close(self.store.hold("k"))
+        probe = os.open(self.store.directory / "k.alive", os.O_RDWR)
+        fcntl.flock(probe, fcntl.LOCK_SH)
+        threading.Timer(0.05, os.close, [probe]).start()
+
+        self.addCleanup(os.close, self.store.hold("k"))
+
+        self.assertTrue(self.store.held("k"))
 
 
 if __name__ == "__main__":

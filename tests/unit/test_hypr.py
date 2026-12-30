@@ -131,6 +131,17 @@ class Place(unittest.TestCase):
             self.assertEqual(fake.commands, [])
 
 
+class Tolerated(unittest.TestCase):
+    def test_only_the_tolerated_fields_may_differ(self):
+        stale = Fake([monitor(x=0)])
+        actual = hyprland(stale).place("XD-1", **REQUEST, tolerate=("position",))
+        self.assertEqual(actual.position, (0, 0))
+        with self.assertRaises(Mismatch):
+            hyprland(Fake([monitor(x=0, scale=2.0)])).place(
+                "XD-1", **REQUEST, tolerate=("position",)
+            )
+
+
 class Commands(unittest.TestCase):
     def test_outputs_and_window_dispatchers(self):
         fake = Fake()

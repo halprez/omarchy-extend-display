@@ -81,8 +81,12 @@ class Hyprland:
     def remove_output(self, name):
         self._command("output", "remove", _name(name))
 
-    def place(self, name, *, resolution, refresh, position, scale, transform=0):
-        """Apply a monitor rule and return the monitor as Hyprland reports it."""
+    def place(self, name, *, resolution, refresh, position, scale, transform=0, tolerate=()):
+        """Apply a monitor rule and return the monitor as Hyprland reports it.
+
+        Fields in `tolerate` may still differ afterwards: with the screen off
+        Hyprland reports the old position until it wakes.
+        """
         width, height = (_integer(value, 1, 16384) for value in resolution)
         x, y = (_integer(value, -100_000, 100_000) for value in position)
         refresh = _number(refresh, 1, 1000)
@@ -109,6 +113,8 @@ class Hyprland:
             differing = tuple(field for field, holds in wanted.items() if not holds(actual))
             if not differing:
                 return actual
+        if set(differing) <= set(tolerate):
+            return actual
         raise Mismatch(differing, actual)
 
     def move_window(self, address, *, monitor=None, workspace=None):
